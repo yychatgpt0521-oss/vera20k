@@ -666,6 +666,21 @@ impl TextEngine {
         }
     }
 
+    /// Height from the baseline to the capitals of the active SC face.
+    pub(crate) fn cap_center_offset(&self, line: &ShapedLine) -> Option<f32> {
+        let glyph = line
+            .glyphs
+            .iter()
+            .find(|g| self.slots[usize::from(g.font)].smooth)?;
+        let slot = &self.slots[usize::from(glyph.font)];
+        let face = swash::FontRef::from_index(slot.data.as_ref(), slot.index as usize)?;
+        let cap = face
+            .metrics(&self.coords[usize::from(glyph.coords)])
+            .scale(glyph.size)
+            .cap_height;
+        (cap > 0.0).then_some(cap * 0.5 - BASELINE - slot.baseline_shift)
+    }
+
     /// Emit `line`'s glyphs with its left edge at `origin` (device pixels,
     /// the top of the line) and every native pixel `scale` device pixels.
     /// `tint` picks each glyph's colour, or `None` to leave it out.
@@ -684,14 +699,23 @@ impl TextEngine {
             // A glyph draws on the line's native pixel grid: its pen's whole
             // native pixel places it, and the rest of the pen position goes
             // into which pixels it lights.
-            let (x, phase_x) = split_phase(glyph.x);
-            let (y, phase_y) = split_phase(BASELINE + slot.baseline_shift + glyph.y);
+            let baseline = BASELINE + slot.baseline_shift + glyph.y;
+            let ([x, y], phase) = if slot.smooth {
+                // Preserve the shaped pen until the window-pixel rasterizer
+                // quantizes it. The native-grid remainder was only used by
+                // the pixel-font path and was previously lost for SC outlines.
+                ([glyph.x, baseline], 0)
+            } else {
+                let (x, phase_x) = split_phase(glyph.x);
+                let (y, phase_y) = split_phase(baseline);
+                ([x, y], phase_x | phase_y << 4)
+            };
             if let Some(instance) = self.place_glyph(
                 glyph.font,
                 glyph.coords,
                 glyph.id,
                 glyph.size * scale,
-                (glyph.size, phase_x | phase_y << 4),
+                (glyph.size, phase),
                 [origin[0] + x * scale, origin[1] + y * scale],
                 depth,
                 color,
@@ -906,6 +930,44 @@ fn paragraphs(text: &str) -> Vec<(usize, usize)> {
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smooth_position_keeps_fractional_advances_and_centers_by_cap_height() {
+        let bytes: Arc<[u8]> = include_bytes!("../fonts/NotoSansCJKsc-Regular.otf")
+            .as_slice()
+            .into();
+        let mut engine = TextEngine::new(None);
+        engine.prefer_sc(bytes, None);
+        let caps = engine.shape_weighted("H", 0, Fit::NONE, false);
+        let tail = engine.shape_weighted("g", 0, Fit::NONE, false);
+        assert_eq!(
+            engine.cap_center_offset(&caps.lines[0]),
+            engine.cap_center_offset(&tail.lines[0])
+        );
+        let mut line = caps.lines[0].clone();
+        let glyph = &mut line.glyphs[0];
+        glyph.x = 1.6;
+        let glyph = *glyph;
+        let scale = 3.6;
+        let (whole, subpixel) = split_subpixel(glyph.x * scale);
+        let mut batch = Vec::new();
+        engine.emit_line(&line, [0., 0.], scale, 0., |_| Some([1.; 3]), &mut batch);
+        let key = GlyphKey {
+            font: glyph.font,
+            coords: glyph.coords,
+            glyph: glyph.id,
+            size: (glyph.size * scale * SIZE_STEPS).round() as u32,
+            native: (glyph.size * SIZE_STEPS).round() as u32,
+            subpixel,
+            phase: 0,
+        };
+        let placed = engine
+            .atlas
+            .get(&key)
+            .flatten()
+            .expect("fractional pen cached at final scale");
+        assert_eq!(batch[0].position[0], whole + placed.offset[0]);
+    }
 
     #[test]
     fn configured_regular_face_wins_over_the_bundled_copy() {

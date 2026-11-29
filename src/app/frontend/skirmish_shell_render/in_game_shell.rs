@@ -257,6 +257,7 @@ impl<'a> InGamePaint<'a> {
             frames: self.atlas.in_game_shell.buttons,
             theme: self.theme,
             active_text: None,
+            text_shadow: false,
             clip: self.screen(),
         }
     }

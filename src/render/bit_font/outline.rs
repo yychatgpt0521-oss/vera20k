@@ -209,7 +209,6 @@ impl<'a> Typesetter<'a> {
             .normalized_coords(&coords)
             .hint(true)
             .build();
-        let render = Render::new(&[Source::Outline]);
         let mut images = Vec::new();
         let (mut left, mut top, mut right, mut bottom) =
             (0, 0, advance.ceil() as i32 + 2, line_height as i32);
@@ -227,10 +226,13 @@ impl<'a> Typesetter<'a> {
                     })
                     .collect();
                 (pen_x.round() as i32, 0, width, line_height, alpha)
-            } else if let Some(image) = render.render(&mut scaler, id) {
+            } else if let Some(image) = Render::new(&[Source::Outline])
+                .offset(swash::zeno::Vector::new(pen_x - pen_x.floor(), 0.0))
+                .render(&mut scaler, id)
+            {
                 let p = image.placement;
                 (
-                    pen_x.round() as i32 + p.left,
+                    pen_x.floor() as i32 + p.left,
                     (baseline - pen_y).round() as i32 - p.top,
                     p.width,
                     p.height,

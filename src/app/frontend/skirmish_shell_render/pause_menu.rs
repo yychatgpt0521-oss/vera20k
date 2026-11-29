@@ -102,23 +102,38 @@ pub(crate) fn render_pause_menu_shell(
             }
         };
         let frame_of = |id: i32| (id == i32::from(INTERNET_GROUP)).then_some(FrameArt::Group);
-        let _weight = bit_font.weight_guard(true);
+        let themed = platform
+            .game_config
+            .as_ref()
+            .is_some_and(|c| c.graphics.faction_theme);
+        let experimental = themed || bit_font.outline.is_some();
+        let label_rgb = if themed {
+            crate::app::presentation::sidebar_render::experimental_player_label(match_state)
+        } else {
+            crate::render::campaign_ui::UNKNOWN_LABEL.map(|v| f32::from(v) / 255.0)
+        };
+        let title_rgb = |id| (experimental && id == i32::from(TITLE)).then_some(label_rgb);
         let mut side = paint.side_buttons();
         let mut style = GuiStyle {
             buttons: ButtonArt::Side,
             text_of: Some(&text_of),
             frame_of: Some(&frame_of),
+            rgb_of: Some(&title_rgb),
             ..Default::default()
         };
-        if process_assets.manager().is_some_and(|assets| {
-            assets.ini_roots().profile() == crate::util::ini_roots::IniProfile::Mo
-        }) {
+        if experimental
+            || process_assets.manager().is_some_and(|assets| {
+                assets.ini_roots().profile() == crate::util::ini_roots::IniProfile::Mo
+            })
+        {
             // Sampled from enabled buttons in the native MO SHAND ESC screen.
-            let ink = [239u8, 235, 239].map(|channel| f32::from(channel) / 255.);
+            let ink = crate::render::campaign_ui::MENU_INK;
             side.active_text = Some(ink);
             style.rgb = ink;
         }
+        side.text_shadow = experimental;
         style.side = Some(side);
+        let _weight = bit_font.weight_guard(true);
         // The template's buttons in their sidebar order, VERA's after them;
         // one without a rect is hidden and paints nothing.
         paint.nodes(
@@ -141,6 +156,7 @@ pub(crate) fn render_pause_menu_shell(
             &[TITLE, FOOTER],
             style,
         );
+        drop(_weight);
         let page = match_state.match_presentation.options_page.as_ref();
         if let (Some(page_layout), Some(page)) = (&page_layout, page) {
             // The page's sidebar buttons, Options or the Options column, are the
@@ -149,7 +165,7 @@ pub(crate) fn render_pause_menu_shell(
             // (switching YR Original Style failed to rebuild it); the menu's
             // own buttons still work. The open list paints after every
             // control and text.
-            let column = launcher_options::ColumnArt::Side(side);
+            let column = launcher_options::ColumnArt::Side(side, experimental.then_some(label_rgb));
             let mut widgets = launcher_options::paint_page(
                 ime,
                 bit_font,

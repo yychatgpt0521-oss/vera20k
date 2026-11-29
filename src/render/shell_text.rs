@@ -184,11 +184,19 @@ fn layout_in_rect(
             }
             let line_x_offset = line_offset(flags, span, native.w, layout.width);
             let segment = &text[span.start_byte..span.end_byte];
+            let y = if layout.lines.len() == 1 && flags.contains(ShellAlign::V_CENTER) {
+                font.cap_center_offset(segment)
+                    .map_or(line_y * scale, |offset| {
+                        rect.y as f32 + rect.h as f32 * 0.5 + offset * scale
+                    })
+            } else {
+                line_y * scale
+            };
             instances.append(&mut emit(
                 font,
                 segment,
                 (base_x + line_x_offset) * scale,
-                line_y * scale,
+                y,
             ));
             line_y += line_advance;
         }

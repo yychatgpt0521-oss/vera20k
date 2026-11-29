@@ -1380,6 +1380,32 @@ pub(crate) fn current_sidebar_theme(
     )
 }
 
+/// In-game experimental captions follow the player's rules country. Sidebar
+/// art has its own native fallback and does not imply a known player side.
+pub(crate) fn experimental_player_label(match_state: &MatchState) -> [f32; 3] {
+    use crate::render::campaign_ui::{UNKNOWN_LABEL, faction_label};
+    let rgb = match_state
+        .sim_runtime
+        .presentation()
+        .map_or(UNKNOWN_LABEL, |rt| {
+            let sim = &rt.simulation;
+            let house = sim
+                .session()
+                .current_house()
+                .and_then(|owner| sim.houses().get(&owner));
+            let country = house
+                .and_then(|house| house.country())
+                .map(|id| sim.interner().resolve(id));
+            let side = if rt.resources.rules.ares() {
+                sim.session().scenario_side()
+            } else {
+                house.map_or(-1, |h| i32::from(h.side_index()))
+            };
+            faction_label(&rt.resources.rules, country, Some(side))
+        });
+    rgb.map(|v| f32::from(v) / 255.0)
+}
+
 /// When Ares plays in the game (`RuleSet::ares`), the active native
 /// Scenario.Side owns Ares MIX selection. Otherwise the retail sandbox retains
 /// its development owner switch. Neither path rewrites House identity.

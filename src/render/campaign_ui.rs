@@ -61,6 +61,49 @@ impl Theme {
         }
     }
 }
+pub const UNKNOWN_LABEL: [u8; 3] = [255, 255, 0];
+pub const MENU_INK: [f32; 3] = [239.0 / 255.0, 235.0 / 255.0, 239.0 / 255.0];
+
+/// Optional per-country styles use internal names, case-insensitively.
+const COUNTRY_LABELS: &[(&str, [u8; 3])] = &[];
+
+pub(crate) fn faction_label(
+    rules: &crate::rules::ruleset::RuleSet,
+    country: Option<&str>,
+    scenario_side: Option<i32>,
+) -> [u8; 3] {
+    resolve_label(country, scenario_side, |country| {
+        rules.country_side_index_raw(country)
+    })
+}
+
+fn resolve_label(
+    country: Option<&str>,
+    scenario_side: Option<i32>,
+    country_side: impl FnOnce(&str) -> Option<i32>,
+) -> [u8; 3] {
+    let side = match country {
+        Some(country) => {
+            if ["Civilian", "Mutant", "Neutral", "Special", "GDI", "Nod"]
+                .iter()
+                .any(|name| country.eq_ignore_ascii_case(name))
+            {
+                return UNKNOWN_LABEL;
+            }
+            if let Some((_, label)) = COUNTRY_LABELS
+                .iter()
+                .find(|(name, _)| country.eq_ignore_ascii_case(name))
+            {
+                return *label;
+            }
+            country_side(country).or(scenario_side)
+        }
+        None => scenario_side,
+    };
+    side.filter(|side| (0..=3).contains(side))
+        .map_or(UNKNOWN_LABEL, |side| Theme::for_side(side).label)
+}
+
 pub const CREAM: [u8; 3] = [240, 233, 216];
 pub const PLACE: [u8; 3] = [206, 200, 188];
 pub(crate) struct CampaignText {
@@ -246,7 +289,30 @@ impl CampaignText {
 
 #[cfg(test)]
 mod tests {
-    use super::wrap;
+    use super::{Theme, UNKNOWN_LABEL, resolve_label, wrap};
+
+    #[test]
+    fn player_country_wins_and_non_player_countries_stay_yellow() {
+        let find = |name: &str| name.eq_ignore_ascii_case("Headquaters").then_some(2);
+        assert_eq!(
+            resolve_label(Some("HEADQUATERS"), Some(1), find),
+            Theme::for_side(2).label
+        );
+        assert_eq!(resolve_label(None, Some(3), find), Theme::for_side(3).label);
+        assert_eq!(
+            resolve_label(Some("Missing"), Some(0), find),
+            Theme::for_side(0).label
+        );
+        assert_eq!(
+            resolve_label(Some("Gdi"), Some(0), |_| Some(0)),
+            UNKNOWN_LABEL
+        );
+        assert_eq!(
+            resolve_label(Some("Civilian"), Some(1), find),
+            UNKNOWN_LABEL
+        );
+        assert_eq!(resolve_label(None, None, find), UNKNOWN_LABEL);
+    }
 
     #[test]
     fn briefing_wrap_preserves_ascii_words_and_hangs_closing_punctuation() {

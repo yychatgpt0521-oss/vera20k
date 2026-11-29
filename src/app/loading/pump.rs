@@ -2277,7 +2277,9 @@ fn pump_map_construction(
                 retire_rules_prefix(constructing.rules_prefix.take(), process_assets);
             }
             if result.pending_atlases.is_none() {
-                if let Err(error) = publish_load_complete(frontend, platform,
+                if let Err(error) = publish_load_complete(
+                    frontend,
+                    platform,
                     renderer,
                     match_state,
                     show_progress,
@@ -2392,7 +2394,9 @@ fn pump_presentation(
             result.pending_atlases = None;
         }
     }
-    if let Err(error) = publish_load_complete(frontend, platform,
+    if let Err(error) = publish_load_complete(
+        frontend,
+        platform,
         renderer,
         match_state,
         show_progress,
@@ -3110,21 +3114,22 @@ pub(crate) fn ensure_native_loading_atlas(
             .as_ref()
             .is_some_and(|c| c.graphics.faction_theme);
         if themed {
-            presentation.theme = Some(crate::render::campaign_ui::Theme::for_side(1));
+            let mut theme = crate::render::campaign_ui::Theme::for_side(1);
+            theme.label = crate::render::campaign_ui::UNKNOWN_LABEL;
+            presentation.theme = Some(theme);
         }
         if let LoadingStage::Prepared(prepared) = &session.stage
             && let Some(rules) = crate::app::state::active_rules(frontend, match_state)
         {
             let ini = &prepared.initial.map_data().ini;
-            let player = ini
-                .section("Basic")
-                .and_then(|s| s.read_name("Player", 32))
-                .unwrap_or("Americans");
+            let map_player = ini.section("Basic").and_then(|s| s.read_name("Player", 32));
+            let player = map_player.unwrap_or("Americans");
             let country = ini
                 .section(player)
                 .and_then(|s| s.read_name("Country", 128))
                 .unwrap_or(player);
-            if let Some(side) = rules.country_side_index_raw(country).filter(|s| *s >= 0) {
+            let side = rules.country_side_index_raw(country).filter(|s| *s >= 0);
+            if let Some(side) = side {
                 if themed {
                     presentation.theme = Some(crate::render::campaign_ui::Theme::for_side(side));
                 }
@@ -3132,6 +3137,13 @@ pub(crate) fn ensure_native_loading_atlas(
                     .map(|v| (v * 255.).round() as u8);
                 presentation.widescreen_accent = Some(accent);
                 log::info!("Widescreen briefing side {side} accent {accent:?}");
+            }
+            if let Some(theme) = &mut presentation.theme {
+                theme.label = crate::render::campaign_ui::faction_label(
+                    rules,
+                    map_player.map(|_| country),
+                    map_player.and(side),
+                );
             }
         }
         let atlas = crate::render::loading_screen_chrome::build_campaign_loading_screen_atlas(

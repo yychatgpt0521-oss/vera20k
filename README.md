@@ -50,8 +50,8 @@ ui_bold = true
 campaign_wait_for_key = true
 ```
 
-Set `ui_bold = false` to compare Regular weight in the pause menu and
-on-screen campaign messages.
+Set `ui_bold = false` to compare Regular weight in the pause menu. On-screen
+campaign messages and settings values use Regular in either mode.
 
 To restore the standard loading experience, unset the environment variable
 and remove the optional keys above. The earlier prototype was playtested at

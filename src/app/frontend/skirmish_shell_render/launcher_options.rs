@@ -18,7 +18,7 @@ use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::ui::main_menu_dialogs::options::OptionsDialogState;
-use crate::ui::main_menu_dialogs::options::shell::{Control, LauncherOptionsLayout};
+use crate::ui::main_menu_dialogs::options::shell::{Control, LauncherOptionsLayout, PageLabel};
 use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
 use crate::util::time::Instant;
 
@@ -32,7 +32,7 @@ pub(crate) enum ColumnArt {
     Panel,
     /// The in-game menu's own buttons on the side's type-2 art
     /// ([`ButtonArt::Side`]), the page that shows lit.
-    Side(SideButtons),
+    Side(SideButtons, Option<[f32; 3]>),
 }
 
 /// The page's controls and its open list, painted from the dialog's tree
@@ -58,16 +58,30 @@ pub(crate) fn paint_page(
         Control::Button(_) => match column {
             ColumnArt::Hidden => None,
             ColumnArt::Panel => Some(ButtonArt::Panel),
-            ColumnArt::Side(_) => Some(ButtonArt::Side),
+            ColumnArt::Side(..) => Some(ButtonArt::Side),
         },
+        _ => None,
+    };
+    let label = match column {
+        ColumnArt::Side(_, label) => label,
+        _ => None,
+    };
+    let label_rgb = |id| match dialog.shell_control(id)? {
+        Control::Label(PageLabel::Step(_) | PageLabel::Blank) => None,
+        Control::Label(_) => label,
         _ => None,
     };
     let style = GuiStyle {
         art_of: Some(&art),
         side: match column {
-            ColumnArt::Side(side) => Some(side),
+            ColumnArt::Side(side, _) => Some(side),
             _ => None,
         },
+        rgb: label.map_or(SHELL_LABEL_TEXT_RGB, |_| {
+            crate::render::campaign_ui::MENU_INK
+        }),
+        rgb_of: label.map(|_| &label_rgb as &dyn Fn(i32) -> Option<[f32; 3]>),
+        center_text_rows: label.is_some(),
         ..Default::default()
     };
     if frontend.skirmish_shell_chrome.is_some() {
@@ -87,7 +101,7 @@ pub(crate) fn paint_page(
     // Without the control art only the side's column paints: its art is
     // the sidebar's.
     let mut paint = HudPaint::default();
-    if let ColumnArt::Side(_) = column {
+    if let ColumnArt::Side(..) = column {
         let side = gui
             .tree()
             .children(panel)

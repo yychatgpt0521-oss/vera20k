@@ -223,6 +223,7 @@ pub(crate) struct SideButtons {
     /// The side whose colour a disabled or lit caption takes.
     pub(crate) theme: SidebarTheme,
     pub(crate) active_text: Option<[f32; 3]>,
+    pub(crate) text_shadow: bool,
     /// The art is cut to it: the shell's screen.
     pub(crate) clip: RectPx,
 }
@@ -462,6 +463,7 @@ pub(crate) struct GuiStyle<'a> {
     /// The texts [`Self::glyph_of`] sizes draw over a black copy of
     /// themselves one base pixel down and right.
     pub(crate) shadowed_texts: bool,
+    pub(crate) center_text_rows: bool,
     /// A message box's depths and greyed caption colour
     /// ([`ButtonArt::ModalBox`]); its body `Text` paints at its own depth.
     pub(crate) shell_box: Option<BoxStyle>,
@@ -517,6 +519,7 @@ impl Default for GuiStyle<'_> {
             lit_of: None,
             glyph_of: None,
             shadowed_texts: false,
+            center_text_rows: false,
             shell_box: None,
         }
     }
@@ -878,7 +881,10 @@ pub(crate) fn paint_gui_into(
             Some(enabled) => enabled,
             None => flag(gui, node, Prop::Enabled, true),
         };
-        let align = ShellAlign(int(gui, node, Prop::Align, ShellAlign::V_CENTER.0 as i32) as u8);
+        let mut align = ShellAlign(int(gui, node, Prop::Align, ShellAlign::V_CENTER.0 as i32) as u8);
+        if style.center_text_rows && bit_font.outline.is_some() {
+            align = align | ShellAlign::V_CENTER;
+        }
         if let Some(frame) = style
             .frame_of
             .zip(id(node))
@@ -1172,8 +1178,13 @@ pub(crate) fn paint_gui_into(
                     Some(shell_paint::SHELL_TEXT_RGB_DISABLED),
                 );
                 let own_align = gui.get(node, Prop::Align).ok().flatten().map(|_| align);
-                let (at, align) =
+                let (mut at, mut align) =
                     art.caption_rect(rect, pressed, own_align, scale, standard_panel_art);
+                if bit_font.outline.is_some() {
+                    align = align | ShellAlign::V_CENTER;
+                    at.y = rect.y;
+                    at.h = rect.h;
+                }
                 paint
                     .texts
                     .push(text(bit_font, &label, at, align, glyph, rgb, depth));
@@ -1769,8 +1780,12 @@ pub(crate) fn push_side_button(
         .filter(|_| active)
         .unwrap_or_else(|| button_text_rgb(side.theme, active));
     let scale = crate::ui::shell::geom::RETAIL_SCALE;
-    let (at, align) = ButtonArt::Side.caption_rect(rect, look.pressed, None, scale, false);
-    texts.push(shell_text::draw_in_rect_scaled(
+    let (mut at, align) = ButtonArt::Side.caption_rect(rect, look.pressed, None, scale, false);
+    if font.outline.is_some() {
+        at.y = rect.y;
+        at.h = rect.h;
+    }
+    let mut text = shell_text::draw_in_rect_scaled(
         font,
         caption,
         rect_to_text_rect(at),
@@ -1779,7 +1794,18 @@ pub(crate) fn push_side_button(
         [0.0; 2],
         SHELL_CONTROL_TEXT_DEPTH,
         glyph,
-    ));
+    );
+    if active && side.text_shadow {
+        let shift = (font.raster().scale * glyph * 0.55).round().max(1.0);
+        let shadows: Vec<_> = text.instances.iter().map(|letter| SpriteInstance {
+            position: letter.position.map(|pos| pos + shift),
+            tint: [0.0; 3],
+            alpha: letter.alpha * 0.85,
+            ..*letter
+        }).collect();
+        text.instances.splice(0..0, shadows);
+    }
+    texts.push(text);
 }
 
 /// A [`FrameArt`] on `rect`, and a group's caption when it has one and it
@@ -2760,6 +2786,7 @@ mod tests {
             ],
             theme: SidebarTheme::Allied,
             active_text: None,
+            text_shadow: false,
             clip: RectPx::new(0, 0, 800, 600),
         };
         let chrome = crate::render::skirmish_shell_chrome::ControlChrome {
@@ -2980,6 +3007,7 @@ mod tests {
                     frames,
                     theme,
                     active_text: None,
+                    text_shadow: false,
                     clip: RectPx::new(0, 0, 800, 600),
                 };
                 let rect = RectPx::new(653, 227, 125, 25);

@@ -370,11 +370,6 @@ impl BitFont {
     }
 
     /// Use the selected bold face for this control or briefing only.
-    pub(crate) fn bold_for<R>(&self, bold: bool, draw: impl FnOnce() -> R) -> R {
-        let _weight = self.weight_guard(bold);
-        draw()
-    }
-
     pub(crate) fn weight_guard(&self, bold: bool) -> impl Drop + '_ {
         struct RestoreWeight<'a>(&'a Cell<bool>, bool);
         impl Drop for RestoreWeight<'_> {
@@ -386,6 +381,14 @@ impl BitFont {
             &self.alternate_bold,
             self.alternate_bold.replace(bold && self.experimental_bold),
         )
+    }
+
+    pub(crate) fn cap_center_offset(&self, text: &str) -> Option<f32> {
+        self.outline.as_ref()?;
+        let layout = self.shape(text, 0);
+        self.engine
+            .borrow()
+            .cap_center_offset(layout.lines.first()?)
     }
 
     fn shape(&self, text: &str, max_width: u32) -> Arc<ShapedText> {
