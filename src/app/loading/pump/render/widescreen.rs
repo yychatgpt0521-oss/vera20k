@@ -189,6 +189,7 @@ pub(super) fn plan(
     };
     Some(NativeLoadingFramePlan {
         outline,
+        ready_prompt: false,
         instances,
         text_draws: vec![NativeLoadingTextDraw {
             backing: Vec::new(),

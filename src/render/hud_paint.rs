@@ -84,6 +84,7 @@ pub(crate) struct NodeDraw {
     /// how many of its UTF-16 units show, at the node's depth and the font's
     /// own size.
     pub(crate) reveal: Option<u32>,
+    pub(crate) bold: bool,
     /// The tint a fill or a plain text draws in, where the host's colour
     /// is not whole 255ths; otherwise the node's colour. A picture is
     /// multiplied by it (none: as it is).
@@ -188,20 +189,30 @@ impl HudPaint {
                     let (rgb, alpha) = rgba_tint(color);
                     let [x, y] = node.position.unwrap_or_else(|| space.point(rect.x, rect.y));
                     let scale = node.text_scale.unwrap_or(space.scale);
-                    let glyphs = font.fitted(node.fit, |font| match node.reveal {
-                        Some(count) => {
-                            let Rgba(r, g, b, _) = color;
-                            font.build_text_label(key, x, y, node.depth, [0.0; 2], [r, g, b], count)
-                        }
-                        None => font.build_text(
-                            key,
-                            x,
-                            y,
-                            scale,
-                            node.depth,
-                            node.tint.unwrap_or(rgb),
-                            [0.0; 2],
-                        ),
+                    let glyphs = font.bold_for(node.bold, || {
+                        font.fitted(node.fit, |font| match node.reveal {
+                            Some(count) => {
+                                let Rgba(r, g, b, _) = color;
+                                font.build_text_label(
+                                    key,
+                                    x,
+                                    y,
+                                    node.depth,
+                                    [0.0; 2],
+                                    [r, g, b],
+                                    count,
+                                )
+                            }
+                            None => font.build_text(
+                                key,
+                                x,
+                                y,
+                                scale,
+                                node.depth,
+                                node.tint.unwrap_or(rgb),
+                                [0.0; 2],
+                            ),
+                        })
                     });
                     self.instances
                         .extend(glyphs.into_iter().map(|glyph| SpriteInstance {

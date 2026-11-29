@@ -96,7 +96,11 @@ impl UiFaces {
             rows: fnt.bitmap_rows.max(1),
         })
     }
-    pub(super) fn regular_bytes(&self) -> Arc<[u8]> { self.regular.bytes.clone() }
+    pub(super) fn ui_collections(&self) -> (Arc<[u8]>, Option<Arc<[u8]>>) {
+        let extra =
+            (!Arc::ptr_eq(&self.regular.bytes, &self.bold.bytes)).then(|| self.bold.bytes.clone());
+        (self.regular.bytes.clone(), extra)
+    }
 }
 
 fn stamp(
@@ -121,6 +125,13 @@ fn stamp(
         }
     }
 }
+pub(crate) struct RasterLine {
+    pub width: u32,
+    pub height: u32,
+    pub origin: [i32; 2],
+    pub rgba: Vec<u8>,
+}
+
 pub(crate) struct Typesetter<'a> {
     faces: &'a UiFaces,
     shape: ShapeContext,
@@ -176,10 +187,8 @@ impl<'a> Typesetter<'a> {
         px: f32,
         line_height: u32,
         bold: bool,
-    ) -> (u32, Vec<u8>) {
-        let (width, glyphs) = self.run(text, px, bold);
-        let width = width.ceil() as u32 + 2;
-        let mut rgba = vec![0; (width * line_height * 4) as usize];
+    ) -> RasterLine {
+        let (advance, glyphs) = self.run(text, px, bold);
         let face = if bold {
             &self.faces.bold
         } else {
@@ -201,40 +210,81 @@ impl<'a> Typesetter<'a> {
             .hint(true)
             .build();
         let render = Render::new(&[Source::Outline]);
-        for (id, x, y, ch) in glyphs {
-            if id == 0
-                && let Some(g) = self.faces.fallback.get(&ch)
-            {
-                let w = (g.width as f32 * line_height as f32 / self.faces.rows as f32)
+        let mut images = Vec::new();
+        let (mut left, mut top, mut right, mut bottom) =
+            (0, 0, advance.ceil() as i32 + 2, line_height as i32);
+        for (id, pen_x, pen_y, ch) in glyphs {
+            let fallback = (id == 0).then(|| self.faces.fallback.get(&ch)).flatten();
+            let (x, y, width, height, alpha) = if let Some(g) = fallback {
+                let width = (g.width as f32 * line_height as f32 / self.faces.rows as f32)
                     .round()
                     .max(1.) as u32;
-                stamp(
-                    &mut rgba,
-                    width,
-                    line_height,
-                    x.round() as i32,
-                    0,
-                    w,
-                    line_height,
-                    |i| {
-                        let row = (i as u32 / w) * self.faces.rows / line_height;
-                        let col = (i as u32 % w) * g.width / w;
+                let alpha = (0..line_height * width)
+                    .map(|i| {
+                        let row = (i / width) * self.faces.rows / line_height;
+                        let col = (i % width) * g.width / width;
                         g.rgba[((row * g.width + col) * 4 + 3) as usize]
-                    },
-                );
-            } else if let Some(im) = render.render(&mut scaler, id) {
-                stamp(
-                    &mut rgba,
-                    width,
-                    line_height,
-                    x.round() as i32 + im.placement.left,
-                    (baseline - y).round() as i32 - im.placement.top,
-                    im.placement.width,
-                    im.placement.height,
-                    |i| im.data[i],
-                );
-            }
+                    })
+                    .collect();
+                (pen_x.round() as i32, 0, width, line_height, alpha)
+            } else if let Some(image) = render.render(&mut scaler, id) {
+                let p = image.placement;
+                (
+                    pen_x.round() as i32 + p.left,
+                    (baseline - pen_y).round() as i32 - p.top,
+                    p.width,
+                    p.height,
+                    image.data,
+                )
+            } else {
+                continue;
+            };
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + width as i32);
+            bottom = bottom.max(y + height as i32);
+            images.push((x, y, width, height, alpha));
         }
-        (width, rgba)
+        // The layout row's height is its advance, not the ink's clip. Noto's
+        // ascenders and descenders can extend outside that row at 2K/4K.
+        let width = (right - left) as u32;
+        let height = (bottom - top) as u32;
+        let mut rgba = vec![0; (width * height * 4) as usize];
+        for (x, y, w, h, alpha) in images {
+            stamp(&mut rgba, width, height, x - left, y - top, w, h, |i| {
+                alpha[i]
+            });
+        }
+        RasterLine {
+            width,
+            height,
+            origin: [left, top],
+            rgba,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loading_ink_extends_beyond_a_fixed_row_without_clipping() {
+        let bytes: Arc<[u8]> = include_bytes!("../fonts/NotoSansCJKsc-Regular.otf")
+            .as_slice()
+            .into();
+        let faces = UiFaces {
+            regular: Face::select(bytes.clone(), 400).unwrap(),
+            bold: Face::select(bytes, 700).unwrap(),
+            fallback: HashMap::new(),
+            rows: 16,
+        };
+        let mut font = Typesetter::new(&faces);
+        let caps = font.raster("HY", 48., 61, false);
+        let descenders = font.raster("gy", 48., 61, false);
+        assert_eq!(caps.height, 61);
+        assert!(descenders.height > 61);
+        let bottom = &descenders.rgba[61 * descenders.width as usize * 4..];
+        assert!(bottom.chunks_exact(4).any(|pixel| pixel[3] > 32));
     }
 }

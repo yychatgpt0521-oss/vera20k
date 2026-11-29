@@ -222,6 +222,7 @@ pub(crate) struct SideButtons {
     pub(crate) frames: [Option<SidebarChromeEntry>; 3],
     /// The side whose colour a disabled or lit caption takes.
     pub(crate) theme: SidebarTheme,
+    pub(crate) active_text: Option<[f32; 3]>,
     /// The art is cut to it: the shell's screen.
     pub(crate) clip: RectPx,
 }
@@ -1762,7 +1763,11 @@ pub(crate) fn push_side_button(
     let Some(caption) = caption else { return };
     // A lit face takes the art's dark label colour, as a disabled one
     // does: yellow is hard to read on it.
-    let rgb = button_text_rgb(side.theme, look.enabled && !look.highlighted);
+    let active = look.enabled && !look.highlighted;
+    let rgb = side
+        .active_text
+        .filter(|_| active)
+        .unwrap_or_else(|| button_text_rgb(side.theme, active));
     let scale = crate::ui::shell::geom::RETAIL_SCALE;
     let (at, align) = ButtonArt::Side.caption_rect(rect, look.pressed, None, scale, false);
     texts.push(shell_text::draw_in_rect_scaled(
@@ -2754,6 +2759,7 @@ mod tests {
                 Some(side_entry(125.0, 25.0, 0.4)),
             ],
             theme: SidebarTheme::Allied,
+            active_text: None,
             clip: RectPx::new(0, 0, 800, 600),
         };
         let chrome = crate::render::skirmish_shell_chrome::ControlChrome {
@@ -2973,6 +2979,7 @@ mod tests {
                 let side = SideButtons {
                     frames,
                     theme,
+                    active_text: None,
                     clip: RectPx::new(0, 0, 800, 600),
                 };
                 let rect = RectPx::new(653, 227, 125, 25);

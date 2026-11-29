@@ -44,15 +44,20 @@ also applies to in-game briefings, sidebar text, tooltips, and menus.
 faction_theme = true
 ui_font = "path/to/NotoSansCJK-Regular.ttc"
 ui_font_bold = "path/to/NotoSansCJK-Bold.ttc"
+ui_bold = true
 
 [gameplay]
 campaign_wait_for_key = true
 ```
 
+Set `ui_bold = false` to compare Regular weight in the pause menu and
+on-screen campaign messages.
+
 To restore the standard loading experience, unset the environment variable
 and remove the optional keys above. The earlier prototype was playtested at
-2560×1440 and 3840×2160. This upstream integration builds on Windows and
-awaits a fresh in-game check.
+2560×1440 and 3840×2160. The current Windows build was playtested at
+3840×2160 in SHAND with both Regular and Bold. The ready prompt uses Bold
+at the same pixel size as the loading-screen briefing.
 
 ## Download and play
 

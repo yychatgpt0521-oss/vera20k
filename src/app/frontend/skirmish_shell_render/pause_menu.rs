@@ -102,13 +102,23 @@ pub(crate) fn render_pause_menu_shell(
             }
         };
         let frame_of = |id: i32| (id == i32::from(INTERNET_GROUP)).then_some(FrameArt::Group);
-        let style = GuiStyle {
+        let _weight = bit_font.weight_guard(true);
+        let mut side = paint.side_buttons();
+        let mut style = GuiStyle {
             buttons: ButtonArt::Side,
-            side: Some(paint.side_buttons()),
             text_of: Some(&text_of),
             frame_of: Some(&frame_of),
             ..Default::default()
         };
+        if process_assets.manager().is_some_and(|assets| {
+            assets.ini_roots().profile() == crate::util::ini_roots::IniProfile::Mo
+        }) {
+            // Sampled from enabled buttons in the native MO SHAND ESC screen.
+            let ink = [239u8, 235, 239].map(|channel| f32::from(channel) / 255.);
+            side.active_text = Some(ink);
+            style.rgb = ink;
+        }
+        style.side = Some(side);
         // The template's buttons in their sidebar order, VERA's after them;
         // one without a rect is hidden and paints nothing.
         paint.nodes(
@@ -139,7 +149,7 @@ pub(crate) fn render_pause_menu_shell(
             // (switching YR Original Style failed to rebuild it); the menu's
             // own buttons still work. The open list paints after every
             // control and text.
-            let column = launcher_options::ColumnArt::Side(paint.side_buttons());
+            let column = launcher_options::ColumnArt::Side(side);
             let mut widgets = launcher_options::paint_page(
                 ime,
                 bit_font,

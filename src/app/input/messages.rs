@@ -57,10 +57,24 @@ pub(crate) fn post_trigger_message(
     persistence: &PersistenceState,
     csf_key: &str,
 ) {
-    let Some((rgb, timeout)) = trigger_message_style(match_state) else {
+    let Some((mut rgb, timeout)) = trigger_message_style(match_state) else {
         return;
     };
-    post_localized_message(
+    let campaign =
+        match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Campaign;
+    if campaign
+        && platform
+            .game_config
+            .as_ref()
+            .is_some_and(|c| c.graphics.faction_theme)
+    {
+        let side =
+            crate::app::presentation::sidebar_render::current_sidebar_side(frontend, match_state);
+        rgb = crate::render::campaign_ui::Theme::for_side(side)
+            .label
+            .map(|v| f32::from(v) / 255.);
+    }
+    post_message(
         platform,
         renderer,
         diag,
@@ -76,6 +90,8 @@ pub(crate) fn post_trigger_message(
             timeout_ms: timeout,
             silent: false,
         },
+        true,
+        campaign,
     );
 }
 
@@ -1611,6 +1627,7 @@ fn post_grey_row(
             silent,
         },
         localize,
+        false,
     );
 }
 
@@ -2004,6 +2021,7 @@ fn post_localized_message(
         persistence,
         post,
         true,
+        false,
     );
 }
 
@@ -2030,6 +2048,7 @@ fn post_resolved_message(
         persistence,
         post,
         false,
+        false,
     );
 }
 
@@ -2044,17 +2063,29 @@ fn post_message(
     persistence: &PersistenceState,
     post: &crate::ui::messages::MessagePost<'_>,
     localize: bool,
+    bold: bool,
 ) {
     sync_view(platform, renderer, frontend, match_state, persistence);
     let now = message_now_ms(diag, match_state);
     let font = &renderer.bit_font;
-    let outcome = add_localized_message(
-        &mut match_state.match_presentation.message_list,
-        process_assets.csf.as_ref().filter(|_| localize),
-        post,
-        now,
-        &|s| font.text_width(s) as i32,
-    );
+    let text = process_assets
+        .csf
+        .as_ref()
+        .filter(|_| localize)
+        .map_or(std::borrow::Cow::Borrowed(post.text), |table| {
+            table.text(post.text)
+        });
+    let outcome = font.bold_for(bold, || {
+        match_state.match_presentation.message_list.add_with_weight(
+            &crate::ui::messages::MessagePost {
+                text: text.as_ref(),
+                ..*post
+            },
+            now,
+            &|s| font.text_width(s) as i32,
+            bold,
+        )
+    });
     if outcome.play_sound {
         crate::app::App::play_shell_rules_sound(
             frontend,
@@ -2387,6 +2418,7 @@ pub(crate) struct MessageRow {
     pub(crate) y: i32,
     pub(crate) rgb: [u8; 3],
     pub(crate) reveal: u32,
+    pub(crate) bold: bool,
 }
 
 /// The rows Draw `0x005D49A0` paints, in order: the open edit line, whole
@@ -2423,6 +2455,7 @@ fn message_rows(
             y: m.y,
             rgb: m.rgb.map(|channel| (channel * 255.0).round() as u8),
             reveal: m.reveal_count(),
+            bold: m.bold,
         })
         .collect()
 }
@@ -2441,7 +2474,7 @@ fn draw_message_rows(
         // Message rows are screen-space, but `draw_pooled_ui` binds the
         // live world camera and the shader subtracts it. Add that camera
         // back here so scrolling cannot displace the HUD text.
-        let width = font.text_width(&row.text) as f32;
+        let width = font.bold_for(row.bold, || font.text_width(&row.text)) as f32;
         let height = font.cell_height() as f32;
         let corner = [row.x as i32 - 1, row.y - 1];
         hud.fill(
@@ -2454,12 +2487,13 @@ fn draw_message_rows(
             text_hud::rgb([0; 3]),
             0.00023,
         );
-        hud.text(
+        hud.text_with_weight(
             vera20k_gui::Rect::new(row.x as i32, row.y, width as i32, height as i32),
             &row.text,
             [row.x + camera_offset[0], row.y as f32 + camera_offset[1]],
             text_hud::rgb(row.rgb),
-            Some((0.00022, row.reveal)),
+            (0.00022, row.reveal),
+            row.bold,
         );
     }
     hud.finish(font);

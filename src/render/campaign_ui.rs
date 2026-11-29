@@ -66,6 +66,7 @@ pub const PLACE: [u8; 3] = [206, 200, 188];
 pub(crate) struct CampaignText {
     pub texture: BatchTexture,
     pub instances: Vec<SpriteInstance>,
+    pub ready_prompt: Vec<SpriteInstance>,
 }
 
 pub(crate) fn wrap<'a>(
@@ -174,6 +175,17 @@ impl CampaignText {
             }
             y += 12.;
         }
+        let prompt = "Press any key to start";
+        let prompt_width = font.width(prompt, body_px, true);
+        lines.push((
+            prompt,
+            (w as f32 - prompt_width) / 2.,
+            535. * s,
+            1.,
+            body_px,
+            true,
+            CREAM,
+        ));
         let mut pieces = Vec::new();
         let mut draws = Vec::new();
         for (line, x, y, k, px, bold, color) in lines {
@@ -182,15 +194,21 @@ impl CampaignText {
             {
                 return None;
             }
-            let (width, rgba) = font.raster(line, px, height, bold);
+            let line = font.raster(line, px, height, bold);
+            if line.width > gpu.device.limits().max_texture_dimension_2d {
+                return None;
+            }
             pieces.push(ChromePiece {
                 label: pieces.len().to_string(),
-                width,
-                height,
-                rgba,
+                width: line.width,
+                height: line.height,
+                rgba: line.rgba,
             });
             draws.push((
-                [x.round(), y.round()],
+                [
+                    x.round() + line.origin[0] as f32,
+                    y.round() + line.origin[1] as f32,
+                ],
                 (s * k * 0.55).round().max(1.),
                 color,
             ));
@@ -217,7 +235,12 @@ impl CampaignText {
         log::info!(
             "Campaign outline text rasterized for {w}x{h}: regular {body_px}px, title {title_px}px"
         );
-        Some(Self { texture, instances })
+        let ready_prompt = instances.split_off(instances.len() - 2);
+        Some(Self {
+            texture,
+            instances,
+            ready_prompt,
+        })
     }
 }
 

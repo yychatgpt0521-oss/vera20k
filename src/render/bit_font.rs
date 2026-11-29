@@ -134,6 +134,8 @@ pub(crate) struct BitFontCaptureObservation<'a> {
 /// `from_fnt`/`without_fnt`).
 pub struct BitFont {
     pub(crate) outline: Option<UiFaces>,
+    alternate_bold: Cell<bool>,
+    experimental_bold: bool,
     source_identity: Option<crate::assets::fnt_file::FntSourceIdentity>,
     /// The engine's glyph atlas as of this frame ([`Self::begin_frame`]).
     pub(crate) atlas_texture: Option<BatchTexture>,
@@ -355,7 +357,8 @@ impl BitFont {
         if self.cells_only {
             return true;
         }
-        self.outline.is_none() && self.fit.get() == Fit::NONE
+        self.outline.is_none()
+            && self.fit.get() == Fit::NONE
             && !self.glyphs.is_empty()
             && text.chars().all(|c| match c {
                 '\t' | '\r' | '\n' | ' ' => true,
@@ -366,10 +369,32 @@ impl BitFont {
             })
     }
 
+    /// Use the selected bold face for this control or briefing only.
+    pub(crate) fn bold_for<R>(&self, bold: bool, draw: impl FnOnce() -> R) -> R {
+        let _weight = self.weight_guard(bold);
+        draw()
+    }
+
+    pub(crate) fn weight_guard(&self, bold: bool) -> impl Drop + '_ {
+        struct RestoreWeight<'a>(&'a Cell<bool>, bool);
+        impl Drop for RestoreWeight<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.1);
+            }
+        }
+        RestoreWeight(
+            &self.alternate_bold,
+            self.alternate_bold.replace(bold && self.experimental_bold),
+        )
+    }
+
     fn shape(&self, text: &str, max_width: u32) -> Arc<ShapedText> {
-        self.engine
-            .borrow_mut()
-            .shape(text, max_width, self.fit.get())
+        self.engine.borrow_mut().shape_weighted(
+            text,
+            max_width,
+            self.fit.get(),
+            self.alternate_bold.get(),
+        )
     }
 
     /// ComputeTextRect4A59E0: whole-string width, horizontal alignment and
@@ -938,6 +963,8 @@ impl BitFont {
         let engine = TextEngine::without_fnt(Some((device, queue, batch)));
         Self {
             outline: None,
+            alternate_bold: Cell::new(false),
+            experimental_bold: false,
             source_identity: None,
             atlas_texture: engine.atlas_texture().cloned(),
             glyphs: HashMap::new(),
@@ -996,11 +1023,24 @@ impl BitFont {
             .map(Self::missing_glyph_stand_in)
     }
 
-    pub(crate) fn from_ui_source(device: &wgpu::Device, queue: &wgpu::Queue, batch: &BatchRenderer, fnt: &FntFile, config: Option<&crate::util::config::GraphicsConfig>) -> Self {
-        let mut font = Self::from_fnt(device,queue,batch,fnt);
-        if let Some(config) = config && let Some(path) = config.ui_font.as_deref() {
+    pub(crate) fn from_ui_source(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        fnt: &FntFile,
+        config: Option<&crate::util::config::GraphicsConfig>,
+    ) -> Self {
+        let mut font = Self::from_fnt(device, queue, batch, fnt);
+        if let Some(config) = config
+            && let Some(path) = config.ui_font.as_deref()
+        {
             match UiFaces::open(path, config.ui_font_bold.as_deref(), fnt) {
-                Ok(faces) => { font.engine.get_mut().prefer_sc(faces.regular_bytes()); font.outline=Some(faces); }
+                Ok(faces) => {
+                    let (regular, bold) = faces.ui_collections();
+                    font.engine.get_mut().prefer_sc(regular, bold);
+                    font.experimental_bold = config.ui_bold;
+                    font.outline = Some(faces);
+                }
                 Err(err) => log::warn!("Experimental UI font unavailable: {err:#}"),
             }
         }
@@ -1073,6 +1113,8 @@ impl BitFont {
 
         Self {
             outline: None,
+            alternate_bold: Cell::new(false),
+            experimental_bold: false,
             source_identity: fnt.source_identity().cloned(),
             atlas_texture: engine.atlas_texture().cloned(),
             glyphs,
@@ -1100,6 +1142,8 @@ pub(crate) mod tests {
     pub(crate) fn make_vector_test_font() -> BitFont {
         BitFont {
             outline: None,
+            alternate_bold: Cell::new(false),
+            experimental_bold: false,
             source_identity: None,
             atlas_texture: None,
             glyphs: HashMap::new(),
@@ -1143,6 +1187,8 @@ pub(crate) mod tests {
         }
         BitFont {
             outline: None,
+            alternate_bold: Cell::new(false),
+            experimental_bold: false,
             source_identity: None,
             atlas_texture: None,
             glyphs,

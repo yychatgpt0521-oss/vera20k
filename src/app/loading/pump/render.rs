@@ -143,7 +143,8 @@ pub(super) fn encode_native_loading_frame(
         [renderer.gpu.config.width, renderer.gpu.config.height],
         scale,
     );
-    if ready_prompt {
+    frame_plan.ready_prompt = ready_prompt;
+    if ready_prompt && !frame_plan.outline {
         let w = destination.width() as f32;
         let h = destination.height() as f32;
         let size = (h / 600.).max(1.);
@@ -224,6 +225,7 @@ fn prepare_outline_text(
 }
 struct NativeLoadingFramePlan {
     outline: bool,
+    ready_prompt: bool,
     instances: Vec<SpriteInstance>,
     text_draws: Vec<NativeLoadingTextDraw>,
 }
@@ -846,6 +848,7 @@ fn build_native_loading_frame_plan(
     }
     NativeLoadingFramePlan {
         outline: false,
+        ready_prompt: false,
         instances,
         text_draws,
     }
@@ -939,6 +942,9 @@ fn encode_native_loading_plan(
         .and_then(|(_, v)| v.as_ref())
         .filter(|_| frame_plan.outline);
     let outline_buffer = outline.and_then(|v| batch.create_instance_buffer(gpu, &v.instances));
+    let ready_buffer = outline
+        .filter(|_| frame_plan.ready_prompt)
+        .and_then(|v| batch.create_instance_buffer(gpu, &v.ready_prompt));
     let instances = frame_plan.instances;
     let text_draws = frame_plan.text_draws;
     batch.update_camera(
@@ -990,6 +996,9 @@ fn encode_native_loading_plan(
         });
         batch.draw_with_buffer_passthrough(&mut pass, &atlas.texture, &buffer, count);
         if let (Some(layer), Some((buf, count))) = (outline, outline_buffer.as_ref()) {
+            batch.draw_with_buffer_passthrough(&mut pass, &layer.texture, buf, *count);
+        }
+        if let (Some(layer), Some((buf, count))) = (outline, ready_buffer.as_ref()) {
             batch.draw_with_buffer_passthrough(&mut pass, &layer.texture, buf, *count);
         }
         for ((draw, backing_buffer), text_buffer) in text_draws

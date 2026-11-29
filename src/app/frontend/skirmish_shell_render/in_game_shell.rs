@@ -256,6 +256,7 @@ impl<'a> InGamePaint<'a> {
         super::gui_paint::SideButtons {
             frames: self.atlas.in_game_shell.buttons,
             theme: self.theme,
+            active_text: None,
             clip: self.screen(),
         }
     }

@@ -77,6 +77,8 @@ struct NoticeState {
 pub struct Message {
     pub text: String,
     pub rgb: [f32; 3],
+    /// Whether this is a campaign briefing row presented in the experimental bold face.
+    pub(crate) bold: bool,
     /// None = never expires (native timeout −1 → deadline 0).
     pub deadline_ms: Option<u64>,
     /// Screen Y, restacked after every insert/expiry.
@@ -100,6 +102,7 @@ impl Message {
         Self {
             text: edit.text.clone(),
             rgb: edit.rgb,
+            bold: false,
             deadline_ms: None,
             y: edit.y,
             reveal: None,
@@ -448,6 +451,16 @@ impl MessageList {
         now_ms: u64,
         measure: &dyn Fn(&str) -> i32,
     ) -> AddOutcome {
+        self.add_with_weight(post, now_ms, measure, false)
+    }
+
+    pub(crate) fn add_with_weight(
+        &mut self,
+        post: &MessagePost,
+        now_ms: u64,
+        measure: &dyn Fn(&str) -> i32,
+        bold: bool,
+    ) -> AddOutcome {
         let mut outcome = AddOutcome {
             added: 0,
             play_sound: false,
@@ -457,6 +470,7 @@ impl MessageList {
             post.text,
             post.silent,
             None,
+            bold,
             now_ms,
             measure,
             &mut outcome,
@@ -502,6 +516,7 @@ impl MessageList {
                 post.text,
                 post.silent,
                 Some(slot),
+                false,
                 now_ms,
                 measure,
                 &mut outcome,
@@ -529,6 +544,7 @@ impl MessageList {
         text: &str,
         silent: bool,
         notice: Option<NoticeSlot>,
+        bold: bool,
         now_ms: u64,
         measure: &dyn Fn(&str) -> i32,
         outcome: &mut AddOutcome,
@@ -572,6 +588,7 @@ impl MessageList {
         self.messages.push(Message {
             text: line,
             rgb: post.rgb,
+            bold,
             deadline_ms: post.timeout_ms.map(|t| now_ms + t),
             y: 0,
             reveal: (!silent && self.typing).then(MessageReveal::default),
@@ -587,7 +604,9 @@ impl MessageList {
         if fit_bytes < text.len() {
             let remainder = text[fit_bytes..].trim_start_matches(|c: char| (c as u32) < 0x20);
             if !remainder.is_empty() {
-                self.add_inner(post, remainder, true, notice, now_ms, measure, outcome);
+                self.add_inner(
+                    post, remainder, true, notice, bold, now_ms, measure, outcome,
+                );
             }
         }
     }

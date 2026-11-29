@@ -129,6 +129,7 @@ struct FontSlot {
     data: Blob<u8>,
     index: u32,
     baseline_shift: f32,
+    smooth: bool,
     /// The GAME.FNT font, whose outlines are already pixel squares on the
     /// native grid: glyph 0 is native's missing-glyph stand-in. The bundled
     /// fonts' glyphs draw through [`pixels`] instead.
@@ -160,7 +161,7 @@ pub(crate) struct TextEngine {
     original_families: Vec<(f32, String)>,
     /// GAME.FNT's slot and the glyph each of its code points draws with.
     original_slot: Option<u16>,
-    layouts: HashMap<(u32, Fit), HashMap<String, Arc<ShapedText>>>,
+    layouts: HashMap<(u32, Fit, bool), HashMap<String, Arc<ShapedText>>>,
     cached_layouts: usize,
     atlas: GlyphAtlas,
     /// The interface language, so CJK text takes its region's glyph forms
@@ -329,6 +330,7 @@ impl TextEngine {
                     data: blob.clone(),
                     index,
                     baseline_shift,
+                    smooth: false,
                     original,
                 });
                 self.slot_of.insert((blob.id(), index), slot);
@@ -337,11 +339,35 @@ impl TextEngine {
         families
     }
 
-    /// Put GAME.FNT ahead of the bundled fonts.
-    pub(crate) fn prefer_sc(&mut self, bytes: Arc<[u8]>) {
-        let families = self.register(Blob::new(Arc::new(bytes)), 0., false);
-        self.preferred_family = families.into_iter().find(|n| matches!(n.as_str(),"Noto Sans CJK SC" | "Noto Sans SC"));
+    pub(crate) fn prefer_sc(&mut self, regular: Arc<[u8]>, bold: Option<Arc<[u8]>>) {
+        // The bundled Regular has the same family and attributes. Remove
+        // that tie before registering the configured faces so Regular and
+        // Bold both use the selected collection and the smooth raster path.
+        for name in ["Noto Sans CJK SC", "Noto Sans SC"] {
+            let collection = &mut self.fonts.collection;
+            if let Some(id) = collection.family_id(name)
+                && let Some(family) = collection.family(id)
+            {
+                for face in family.fonts() {
+                    collection.unregister_font(id, face.width(), face.style(), face.weight());
+                }
+            }
+        }
+        let first = self.slots.len();
+        let families = self.register(Blob::new(Arc::new(regular)), -1., false);
+        if let Some(bytes) = bold {
+            self.register(Blob::new(Arc::new(bytes)), -1., false);
+        }
+        self.preferred_family = families
+            .into_iter()
+            .find(|n| matches!(n.as_str(), "Noto Sans CJK SC" | "Noto Sans SC"));
+        for slot in &mut self.slots[first..] {
+            slot.smooth = true;
+        }
+        self.clear_layouts();
     }
+
+    /// Put GAME.FNT ahead of the bundled fonts.
     pub(crate) fn set_original_font(&mut self, font: fnt_font::FntFont) {
         let first_slot = self.slots.len() as u16;
         self.original_families.clear();
@@ -393,14 +419,25 @@ impl TextEngine {
 
     /// Shape `text` at `fit`, wrapping at `max_width` native pixels (0: one
     /// line per paragraph). Cached.
+    #[cfg(test)]
     pub(crate) fn shape(&mut self, text: &str, max_width: u32, fit: Fit) -> Arc<ShapedText> {
+        self.shape_weighted(text, max_width, fit, false)
+    }
+
+    pub(crate) fn shape_weighted(
+        &mut self,
+        text: &str,
+        max_width: u32,
+        fit: Fit,
+        bold: bool,
+    ) -> Arc<ShapedText> {
         self.follow_interface_language();
         if !self.unfetched.is_empty() {
             self.add_fetched_fonts();
         }
         if let Some(shaped) = self
             .layouts
-            .get(&(max_width, fit))
+            .get(&(max_width, fit, bold))
             .and_then(|layouts| layouts.get(text))
         {
             return Arc::clone(shaped);
@@ -411,19 +448,19 @@ impl TextEngine {
             self.add_fetched_fonts();
         }
         crate::render::text_audit::laid_out(text);
-        let shaped = Arc::new(self.shape_uncached(text, max_width, fit));
+        let shaped = Arc::new(self.shape_uncached(text, max_width, fit, bold));
         if self.cached_layouts >= LAYOUT_CACHE_LIMIT {
             self.clear_layouts();
         }
         self.cached_layouts += 1;
         self.layouts
-            .entry((max_width, fit))
+            .entry((max_width, fit, bold))
             .or_default()
             .insert(text.to_owned(), Arc::clone(&shaped));
         shaped
     }
 
-    fn shape_uncached(&mut self, text: &str, max_width: u32, fit: Fit) -> ShapedText {
+    fn shape_uncached(&mut self, text: &str, max_width: u32, fit: Fit, bold: bool) -> ShapedText {
         let mut lines = Vec::new();
         for (start, end) in paragraphs(text) {
             let paragraph = &text[start..end];
@@ -436,10 +473,10 @@ impl TextEngine {
                 continue;
             }
             if max_width == 0 && paragraph.contains('\t') {
-                lines.push(self.shape_tabbed(paragraph, start, fit));
+                lines.push(self.shape_tabbed(paragraph, start, fit, bold));
             } else {
                 let paragraph = paragraph.replace('\t', " ");
-                self.shape_paragraph(&paragraph, start, max_width, fit, &mut lines);
+                self.shape_paragraph(&paragraph, start, max_width, fit, bold, &mut lines);
             }
         }
         ShapedText { lines }
@@ -447,7 +484,7 @@ impl TextEngine {
 
     /// GAME.FNT's tab stops: every [`crate::render::bit_font::TAB_WIDTH`]
     /// pixels from the line start.
-    fn shape_tabbed(&mut self, paragraph: &str, start: usize, fit: Fit) -> ShapedLine {
+    fn shape_tabbed(&mut self, paragraph: &str, start: usize, fit: Fit, bold: bool) -> ShapedLine {
         let tab = crate::render::bit_font::TAB_WIDTH as f32;
         let mut line = ShapedLine {
             start,
@@ -468,7 +505,7 @@ impl TextEngine {
                 continue;
             }
             let mut segment_lines = Vec::new();
-            self.shape_paragraph(segment, offset, 0, fit, &mut segment_lines);
+            self.shape_paragraph(segment, offset, 0, fit, bold, &mut segment_lines);
             for segment_line in segment_lines {
                 line.rtl |= segment_line.rtl;
                 line.glyphs
@@ -492,10 +529,13 @@ impl TextEngine {
         base: usize,
         max_width: u32,
         fit: Fit,
+        bold: bool,
         lines: &mut Vec<ShapedLine>,
     ) {
         let mut stack: Vec<FontFamilyName<'_>> = Vec::with_capacity(self.bundled_stack.len() + 1);
-        if let Some(family) = &self.preferred_family { stack.push(FontFamilyName::Named(Cow::Borrowed(family))); }
+        if let Some(family) = &self.preferred_family {
+            stack.push(FontFamilyName::Named(Cow::Borrowed(family)));
+        }
         if let Some(family) = original_family(&self.original_families, fit) {
             stack.push(FontFamilyName::Named(Cow::Borrowed(family)));
         }
@@ -521,7 +561,13 @@ impl TextEngine {
             &stack,
         ))));
         builder.push_default(StyleProperty::FontSize(TextClass::Latin.size()));
-        builder.push_default(StyleProperty::FontWeight(FontWeight::new(LATIN_WEIGHT)));
+        let preferred_weight = self
+            .preferred_family
+            .as_ref()
+            .map(|_| if bold { 700. } else { 400. });
+        builder.push_default(StyleProperty::FontWeight(FontWeight::new(
+            preferred_weight.unwrap_or(LATIN_WEIGHT),
+        )));
         builder.push_default(StyleProperty::FontWidth(FontWidth::from_percentage(
             LATIN_WIDTH_PERCENT * fit.width(),
         )));
@@ -542,7 +588,7 @@ impl TextEngine {
             };
             builder.push(StyleProperty::FontSize(class.size()), start..end);
             builder.push(
-                StyleProperty::FontWeight(FontWeight::new(weight)),
+                StyleProperty::FontWeight(FontWeight::new(preferred_weight.unwrap_or(weight))),
                 start..end,
             );
             builder.push(
@@ -714,6 +760,30 @@ impl TextEngine {
     fn render_glyph(&mut self, key: GlyphKey) -> Option<RasterGlyph> {
         let slot = &self.slots[usize::from(key.font)];
         let font = swash::FontRef::from_index(slot.data.as_ref(), slot.index as usize)?;
+        let coords = &self.coords[usize::from(key.coords)];
+        if slot.smooth {
+            use swash::{
+                scale::{Render, Source},
+                zeno::Vector,
+            };
+            let size = key.size as f32 / SIZE_STEPS;
+            let mut scaler = self
+                .scale_cx
+                .builder(font)
+                .size(size)
+                .normalized_coords(coords.iter())
+                .hint(size <= 18.)
+                .build();
+            let pen_x = f32::from(key.subpixel) / f32::from(SUBPIXEL_STEPS);
+            let image = Render::new(&[Source::Outline])
+                .offset(Vector::new(pen_x, 0.0))
+                .render(&mut scaler, key.glyph)?;
+            return Some(RasterGlyph {
+                size: [image.placement.width, image.placement.height],
+                offset: [image.placement.left, -image.placement.top],
+                alpha: image.data,
+            });
+        }
         let mut scaler = self
             .scale_cx
             .builder(font)
@@ -836,6 +906,24 @@ fn paragraphs(text: &str) -> Vec<(usize, usize)> {
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_regular_face_wins_over_the_bundled_copy() {
+        let bytes: Arc<[u8]> = include_bytes!("../fonts/NotoSansCJKsc-Regular.otf")
+            .as_slice()
+            .into();
+        let mut engine = TextEngine::new(None);
+        engine.add_bundled(0, Blob::new(Arc::new(bytes.clone())), 0.);
+        engine.prefer_sc(bytes, None);
+        let layout = engine.shape_weighted("gy", 0, Fit::NONE, false);
+        assert_eq!(layout.lines[0].glyphs.len(), 2);
+        assert!(
+            layout.lines[0]
+                .glyphs
+                .iter()
+                .all(|glyph| engine.slots[usize::from(glyph.font)].smooth)
+        );
+    }
     use crate::assets::fnt_file::FntFile;
 
     /// A 4-row FNT with 'A' (3 wide: `.#.`, `###`, `#.#`, `...`) on a row-3

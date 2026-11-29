@@ -230,6 +230,7 @@ pub struct GraphicsConfig {
     pub faction_theme: bool,
     pub ui_font: Option<PathBuf>,
     pub ui_font_bold: Option<PathBuf>,
+    pub ui_bold: bool,
     /// Enable cosmetic per-frame effects: water/ore sparkles. Also intended to
     /// gate future cosmetic effects (laser beam pulses, particle systems, line
     /// trails) per gamemd's "Extra Animations" option. Default ON to match
@@ -250,6 +251,7 @@ impl Default for GraphicsConfig {
             faction_theme: false,
             ui_font: None,
             ui_font_bold: None,
+            ui_bold: true,
             extra_animations: true,
             translucent_fog: false,
             high_terrain_building_lift: false,
@@ -483,6 +485,7 @@ impl GameConfig {
                 }
                 ("experimental", "ui_font") => parse_string(value)
                     .map(|s| graphics.ui_font = (!s.is_empty()).then(|| PathBuf::from(s))),
+                ("experimental", "ui_bold") => parse_bool(value).map(|on| graphics.ui_bold = on),
                 ("experimental", "ui_font_bold") => parse_string(value)
                     .map(|s| graphics.ui_font_bold = (!s.is_empty()).then(|| PathBuf::from(s))),
                 ("graphics", "extra_animations") => {

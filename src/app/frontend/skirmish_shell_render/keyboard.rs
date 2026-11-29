@@ -140,6 +140,7 @@ pub(crate) fn render_keyboard_shell(
                 frontend,
                 match_state,
             ),
+            active_text: None,
             clip: RectPx::new(0, 0, width, height),
         });
         in_game_shell::background_instances(sidebar, shell.layout, width, height)
