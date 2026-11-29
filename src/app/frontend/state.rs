@@ -239,6 +239,7 @@ pub(crate) struct FrontendState {
     pub(crate) scenario_catalog: crate::app::scenario_catalog::ScenarioCatalog,
     /// MPModes rows used by the native Choose Map modal.
     pub(crate) skirmish_modes: Vec<crate::skirmish_modes::SkirmishGameMode>,
+    pub(crate) campaign_start: Option<crate::app::loading::pump::CampaignStart>,
     pub(crate) loading_session: Option<crate::app::loading::pump::LoadingSession>,
     /// Retained process Main cell. A successful fresh install moves its
     /// loading-advanced cursor here and binds the simulation to the same cell.

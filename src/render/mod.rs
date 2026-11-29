@@ -32,6 +32,7 @@ pub mod bridge_atlas;
 pub mod building_light;
 pub mod building_zshape;
 pub mod cell_window;
+pub(crate) mod campaign_ui;
 pub mod chrome_atlas;
 pub(crate) mod chrono_screen;
 pub(crate) mod color_vision;

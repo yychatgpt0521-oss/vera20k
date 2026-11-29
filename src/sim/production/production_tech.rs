@@ -158,6 +158,18 @@ pub(super) fn build_option_for_owner(
 /// (`HouseClass::CanBuild(type, 0, 1)` is not 0). `BuildingClass::
 /// UpdateConstructionOptions @ 0x004456D0` adds the cameos with the same
 /// CanBuild call.
+/// [`strip_keeps`] by type name; a name no rules type carries is not kept.
+pub fn strip_keeps_type(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    type_id: &str,
+) -> bool {
+    rules
+        .object(type_id)
+        .is_some_and(|obj| strip_keeps(sim, rules, owner, obj))
+}
+
 pub(super) fn strip_keeps(
     sim: &Simulation,
     rules: &RuleSet,

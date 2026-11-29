@@ -134,13 +134,7 @@ fn trigger_message_style(match_state: &MatchState) -> Option<([f32; 3], Option<u
             .and_then(|owner| runtime.simulation.houses().get(&owner))
             .map_or(0, |house| i32::from(house.side_index()))
     };
-    let rgb = if ares {
-        ares_message_text_rgb(rules, side).unwrap_or_else(|| {
-            trigger_message_rgb(&rules.color_schemes, side, rules.skirmish_colors())
-        })
-    } else {
-        trigger_message_rgb(&rules.color_schemes, side, rules.skirmish_colors())
-    };
+    let rgb = scenario_message_rgb(rules, side);
     let timeout = message_delay_timeout_ms(rules.general.message_delay_minutes);
     Some((rgb, timeout))
 }
@@ -161,6 +155,16 @@ fn message_delay_buckets(delay: crate::util::native_x87::NativeF64Bits) -> i32 {
 /// Ares `[Side] MessageTextColor=`: the stored runtime ColorScheme index (two
 /// schemes per `[Colors]` entry) resolves to that entry. `-1`/an
 /// out-of-range entry leaves the stock side-priority path unchanged.
+pub(crate) fn scenario_message_rgb(rules: &crate::rules::ruleset::RuleSet, side: i32) -> [f32; 3] {
+    if rules.ares_form() {
+        ares_message_text_rgb(rules, side).unwrap_or_else(|| {
+            trigger_message_rgb(&rules.color_schemes, side, rules.skirmish_colors())
+        })
+    } else {
+        trigger_message_rgb(&rules.color_schemes, side, rules.skirmish_colors())
+    }
+}
+
 fn ares_message_text_rgb(rules: &crate::rules::ruleset::RuleSet, side: i32) -> Option<[f32; 3]> {
     let index = rules.side_message_text_color_index(side)?;
     if index < 0 {

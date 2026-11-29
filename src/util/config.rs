@@ -226,6 +226,10 @@ fn resolved_directory(path: &Path) -> PathBuf {
 /// (`[VERA] VSync=`), so an old config's `vsync` line is ignored.
 #[derive(Debug)]
 pub struct GraphicsConfig {
+    /// Optional local campaign palette and OpenType font experiment.
+    pub faction_theme: bool,
+    pub ui_font: Option<PathBuf>,
+    pub ui_font_bold: Option<PathBuf>,
     /// Enable cosmetic per-frame effects: water/ore sparkles. Also intended to
     /// gate future cosmetic effects (laser beam pulses, particle systems, line
     /// trails) per gamemd's "Extra Animations" option. Default ON to match
@@ -243,6 +247,9 @@ pub struct GraphicsConfig {
 impl Default for GraphicsConfig {
     fn default() -> Self {
         Self {
+            faction_theme: false,
+            ui_font: None,
+            ui_font_bold: None,
             extra_animations: true,
             translucent_fog: false,
             high_terrain_building_lift: false,
@@ -263,6 +270,8 @@ pub struct GameplayConfig {
     /// primary output on that same edge with nothing configured behind it.
     /// Local pacing policy; never read by the simulation.
     pub pause_on_focus_loss: bool,
+    /// Hold a fresh single-player campaign briefing until the player starts it.
+    pub campaign_wait_for_key: bool,
 }
 
 impl Default for GameplayConfig {
@@ -270,6 +279,7 @@ impl Default for GameplayConfig {
         Self {
             input_delay_ticks: default_input_delay_ticks(),
             pause_on_focus_loss: false,
+            campaign_wait_for_key: false,
         }
     }
 }
@@ -468,6 +478,13 @@ impl GameConfig {
                     parse_string(value).map(|path| settings_dir = Some(PathBuf::from(path)))
                 }
                 ("paths", "mod") => parse_string(value).map(|name| mod_name = Some(name)),
+                ("experimental", "faction_theme") => {
+                    parse_bool(value).map(|v| graphics.faction_theme = v)
+                }
+                ("experimental", "ui_font") => parse_string(value)
+                    .map(|s| graphics.ui_font = (!s.is_empty()).then(|| PathBuf::from(s))),
+                ("experimental", "ui_font_bold") => parse_string(value)
+                    .map(|s| graphics.ui_font_bold = (!s.is_empty()).then(|| PathBuf::from(s))),
                 ("graphics", "extra_animations") => {
                     parse_bool(value).map(|on| graphics.extra_animations = on)
                 }
@@ -479,6 +496,9 @@ impl GameConfig {
                 }
                 ("gameplay", "input_delay_ticks") => {
                     parse_u32(value).map(|ticks| gameplay.input_delay_ticks = ticks)
+                }
+                ("gameplay", "campaign_wait_for_key") => {
+                    parse_bool(value).map(|on| gameplay.campaign_wait_for_key = on)
                 }
                 ("gameplay", "pause_on_focus_loss") => {
                     parse_bool(value).map(|on| gameplay.pause_on_focus_loss = on)

@@ -1,0 +1,237 @@
+//! Opt-in campaign presentation colors and a resolution-specific atlas of shaped text lines.
+use crate::render::{
+    batch::{BatchRenderer, BatchTexture, SpriteInstance},
+    bit_font::{Typesetter, UiFaces},
+    chrome_atlas::{ChromePiece, pack_chrome_atlas},
+    gpu::GpuContext,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Theme {
+    pub label: [u8; 3],
+    pub accent: [u8; 3],
+    pub dark: [u8; 3],
+    pub tab: [u8; 3],
+    pub edge: [u8; 3],
+    pub line: [u8; 3],
+}
+impl Theme {
+    pub fn for_side(side: i32) -> Self {
+        let [label, accent, dark, tab, edge, line] = match side {
+            0 => [
+                [150, 206, 255],
+                [46, 122, 222],
+                [16, 46, 100],
+                [26, 76, 156],
+                [96, 166, 244],
+                [44, 66, 104],
+            ],
+            2 => [
+                [218, 178, 255],
+                [152, 66, 216],
+                [60, 22, 94],
+                [98, 38, 142],
+                [188, 116, 242],
+                [80, 48, 104],
+            ],
+            3 => [
+                [132, 240, 216],
+                [26, 178, 162],
+                [8, 74, 68],
+                [14, 114, 106],
+                [84, 222, 204],
+                [38, 86, 82],
+            ],
+            _ => [
+                [255, 170, 148],
+                [178, 24, 20],
+                [96, 12, 10],
+                [128, 16, 14],
+                [190, 40, 34],
+                [92, 40, 36],
+            ],
+        };
+        Self {
+            label,
+            accent,
+            dark,
+            tab,
+            edge,
+            line,
+        }
+    }
+}
+pub const CREAM: [u8; 3] = [240, 233, 216];
+pub const PLACE: [u8; 3] = [206, 200, 188];
+pub(crate) struct CampaignText {
+    pub texture: BatchTexture,
+    pub instances: Vec<SpriteInstance>,
+}
+
+pub(crate) fn wrap<'a>(
+    text: &'a str,
+    max: f32,
+    mut measure: impl FnMut(&str) -> f32,
+) -> Vec<&'a str> {
+    let ascii = text.is_ascii();
+    let mut text = text.trim();
+    let mut out = Vec::new();
+    while !text.is_empty() {
+        let mut cut = 0;
+        for (i, ch) in text.char_indices() {
+            let end = i + ch.len_utf8();
+            if ascii && end < text.len() && !text.as_bytes()[end].is_ascii_whitespace() {
+                continue;
+            }
+            if measure(&text[..end]) > max && cut > 0 {
+                if !ascii && "。，、；：？！）」』》〉】．,.;:?!)".contains(ch) {
+                    cut = end;
+                    continue;
+                }
+                break;
+            }
+            cut = end;
+        }
+        out.push(text[..cut].trim_end());
+        text = text[cut..].trim_start();
+    }
+    out
+}
+
+impl CampaignText {
+    pub(crate) fn build(
+        gpu: &GpuContext,
+        batch: &BatchRenderer,
+        faces: &UiFaces,
+        title: &str,
+        brief: &str,
+        label: [u8; 3],
+        themed: bool,
+        [w, h]: [u32; 2],
+    ) -> Option<Self> {
+        if h == 0 || (w as f32 / h as f32 - 16. / 9.).abs() > 0.035 {
+            return None;
+        }
+        let s = h as f32 / 600.;
+        let sx = w as f32 / 1067.;
+        let body_px = (17. * 0.78 * s).round().max(1.);
+        let mut font = Typesetter::new(faces);
+        let mut lines = Vec::new();
+        let (name, place) = title.split_once(" - ").unwrap_or((title, ""));
+        let place_x = w as f32 - 16. * sx - font.width(place, body_px, false);
+        let mut title_scale = 2.;
+        let mut title_px = (17. * 0.78 * s * title_scale).round().max(1.);
+        if font.width(name, title_px, true) + 28. * sx > place_x {
+            title_scale = 1.;
+            title_px = body_px;
+            if font.width(name, title_px, true) + 28. * sx > place_x {
+                return None;
+            }
+        }
+        let ink = if themed { CREAM } else { [238, 230, 212] };
+        if !name.is_empty() {
+            lines.push((
+                name,
+                24. * sx,
+                (43. - 17. * title_scale) * s / 2. + s,
+                title_scale,
+                title_px,
+                true,
+                ink,
+            ));
+        }
+        if !place.is_empty() {
+            lines.push((
+                place,
+                place_x,
+                15. * s,
+                1.,
+                body_px,
+                false,
+                if themed { PLACE } else { label },
+            ));
+        }
+        let mut y = 63.;
+        for obj in brief.lines().map(str::trim).filter(|s| !s.is_empty()) {
+            let body =
+                if let Some((i, ch)) = obj.char_indices().find(|(_, c)| matches!(c, ':' | '：')) {
+                    let (key, body) = obj.split_at(i + ch.len_utf8());
+                    if y + 17. > 550. || font.width(key, body_px, false) > 246. * sx {
+                        return None;
+                    }
+                    lines.push((key, 20. * sx, y * s, 1., body_px, false, label));
+                    y += 22.;
+                    body
+                } else {
+                    obj
+                };
+            for line in wrap(body, 236. * sx, |t| font.width(t, body_px, false)) {
+                if y + 17. > 550. {
+                    return None;
+                }
+                lines.push((line, 20. * sx, y * s, 1., body_px, false, ink));
+                y += 19.;
+            }
+            y += 12.;
+        }
+        let mut pieces = Vec::new();
+        let mut draws = Vec::new();
+        for (line, x, y, k, px, bold, color) in lines {
+            let height = (17. * s * k).round().max(1.) as u32;
+            if font.width(line, px, bold) > gpu.device.limits().max_texture_dimension_2d as f32 - 2.
+            {
+                return None;
+            }
+            let (width, rgba) = font.raster(line, px, height, bold);
+            pieces.push(ChromePiece {
+                label: pieces.len().to_string(),
+                width,
+                height,
+                rgba,
+            });
+            draws.push((
+                [x.round(), y.round()],
+                (s * k * 0.55).round().max(1.),
+                color,
+            ));
+        }
+        let (texture, entries) = pack_chrome_atlas(gpu, batch, "Campaign outline text", &pieces)?;
+        let mut instances = Vec::new();
+        for ((xy, offset, color), g) in draws.into_iter().zip(entries) {
+            for (off, tint, alpha, depth) in [
+                (offset, [0.; 3], 0.85, 0.52),
+                (0., color.map(|v| v as f32 / 255.), 1., 0.50),
+            ] {
+                instances.push(SpriteInstance {
+                    position: [xy[0] + off, xy[1] + off],
+                    size: g.pixel_size,
+                    uv_origin: g.uv_origin,
+                    uv_size: g.uv_size,
+                    tint,
+                    alpha,
+                    depth,
+                    ..Default::default()
+                });
+            }
+        }
+        log::info!(
+            "Campaign outline text rasterized for {w}x{h}: regular {body_px}px, title {title_px}px"
+        );
+        Some(Self { texture, instances })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap;
+
+    #[test]
+    fn briefing_wrap_preserves_ascii_words_and_hangs_closing_punctuation() {
+        let measure = |s: &str| s.chars().count() as f32;
+        assert_eq!(wrap("Longword to go", 5., measure), ["Longword", "to go"]);
+        assert_eq!(
+            wrap("攻佔基地，返回。", 4., measure),
+            ["攻佔基地，", "返回。"]
+        );
+    }
+}

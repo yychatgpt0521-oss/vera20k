@@ -20,6 +20,8 @@ use crate::render::chrome_atlas::{
 };
 use crate::render::gpu::GpuContext;
 
+mod wide_campaign;
+
 /// Synthetic atlas label for the 1x1 white texel used to draw the solid backing
 /// fill (G3) as a tinted quad. Not an asset on disk.
 const SOLID_TEXEL_LABEL: &str = "__solid_texel__";
@@ -278,6 +280,9 @@ pub struct LoadingParticipantArt {
 
 pub struct LoadingScreenAtlas {
     pub texture: BatchTexture,
+    pub(crate) outline_text:
+        std::sync::Mutex<Option<([u32; 2], Option<crate::render::campaign_ui::CampaignText>)>>,
+    pub wide_campaign: Option<(LoadingScreenEntry, LoadingScreenEntry, [u32; 2])>,
     pub background: Option<LoadingScreenEntry>,
     pub progress_frame0: LoadingScreenEntry,
     /// Source-node order, matching ProgressScreen643C0B's row iteration.
@@ -447,6 +452,8 @@ pub fn build_loading_screen_atlas_with_composition<'a>(
         lookup_optional_atlas_entries(&by_label, preview_label.as_deref(), &marker_labels);
     Some(LoadingScreenAtlas {
         texture,
+        outline_text: Default::default(),
+        wide_campaign: None,
         background: background_label.and_then(|label| by_label.get(&label).copied()),
         progress_frame0: *by_label.get("progbarm.shp")?,
         participants: participant_labels
@@ -483,9 +490,19 @@ pub fn build_campaign_loading_screen_atlas(
     width: LoadingScreenWidth,
     background_name: &str,
     background_palette_name: &str,
+    theme: Option<crate::render::campaign_ui::Theme>,
 ) -> Option<LoadingScreenAtlas> {
-    let rendered =
+    let mut rendered =
         render_campaign_entries(assets, width, background_name, background_palette_name)?;
+    let mut aperture = None;
+    if std::env::var_os("VERA20K_CAMPAIGN_WIDE").as_deref() == Some(std::ffi::OsStr::new("1"))
+        && width == LoadingScreenWidth::W800
+        && let Some((parts, span)) = wide_campaign::prepare(&rendered, theme)
+    {
+        aperture = Some(span);
+        rendered.extend(parts);
+        log::info!("Prepared widescreen campaign artwork for {background_name}");
+    }
     let (texture, packed) = pack_chrome_atlas(gpu, batch, "Loading", &rendered)?;
     let by_label: HashMap<String, LoadingScreenEntry> = rendered
         .iter()
@@ -494,6 +511,13 @@ pub fn build_campaign_loading_screen_atlas(
         .collect();
     Some(LoadingScreenAtlas {
         texture,
+        outline_text: Default::default(),
+        wide_campaign: by_label
+            .get(wide_campaign::PAGE)
+            .copied()
+            .zip(by_label.get(wide_campaign::METER).copied())
+            .zip(aperture)
+            .map(|((page, lit), span)| (page, lit, span)),
         background: Some(*by_label.get(CAMPAIGN_BACKGROUND_LABEL)?),
         progress_frame0: *by_label.get(CAMPAIGN_PROGRESS_LABEL)?,
         participants: Vec::new(),

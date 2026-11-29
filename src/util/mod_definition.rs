@@ -46,6 +46,9 @@ pub struct ResourceConfig {
 
 impl ResourceConfig {
     pub fn from_ini(ini: IniRootConfig) -> Self {
+        if ini.profile == IniProfile::Mo {
+            return Self { ini, archives: ArchiveNames {expansion_prefix:"expandmo".into(), map_prefix:"mapsmo".into(), multiplayer:"multimo.mix".into(), theme:"thememo.mix".into(), movie_prefix:"movmo".into()}, requires_ares:true, ..Self::default() };
+        }
         Self {
             ini,
             ..Self::default()

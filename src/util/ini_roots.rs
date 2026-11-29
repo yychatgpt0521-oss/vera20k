@@ -21,6 +21,7 @@ pub enum IniProfile {
     #[default]
     Yr,
     Auto,
+    Mo,
     /// Original Red Alert 2 (non-md) control files. Every root is a fixed
     /// retail name from `ra2.mix -> local.mix`; no per-file override is needed.
     Ra2,
@@ -33,11 +34,12 @@ impl std::str::FromStr for IniProfile {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "yr" => Ok(Self::Yr),
+            "mo" => Ok(Self::Mo),
             "auto" => Ok(Self::Auto),
             "ra2" => Ok(Self::Ra2),
             "custom" => Ok(Self::Custom),
             _ => Err(format!(
-                "unknown INI profile '{value}'; use yr, auto, ra2 or custom with explicit file names"
+                "unknown INI profile '{value}'; use yr, mo, auto, ra2 or custom with explicit file names"
             )),
         }
     }
@@ -302,6 +304,12 @@ impl IniRootConfig {
         // Ra2 starts from the fixed non-md set; optional roots below may still
         // override any name without disturbing the empty theater suffix.
         let mut selected = match self.profile {
+            IniProfile::Mo => IniRoots {
+                profile: IniProfile::Mo, rules:"rulesmo.ini".into(), art:"artmo.ini".into(), ai:"aimo.ini".into(),
+                sound:"soundmo.ini".into(), eva:"evamo.ini".into(), theme:"thememo.ini".into(), theater_suffix:"mo".into(),
+                battle:"BATTLEMO.INI".into(), mission:"MISSIONMO.INI".into(), mapsel:"MAPSELMO.INI".into(),
+                ..IniRoots::default()
+            },
             IniProfile::Ra2 => IniRoots::ra2(),
             _ => IniRoots::default(),
         };

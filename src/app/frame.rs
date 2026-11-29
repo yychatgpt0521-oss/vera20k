@@ -1314,6 +1314,19 @@ impl App {
         let catch_up_allowed = !shell_capture
             .as_deref()
             .is_some_and(|capture| capture.observes_every_frame());
+        use crate::app::loading::pump::CampaignStartPhase;
+        let preparing_campaign = state.frontend.screen == GameScreen::Loading
+            && state
+                .frontend
+                .campaign_start
+                .as_ref()
+                .is_some_and(|s| s.phase == CampaignStartPhase::FirstTick);
+        // The first ordinary tick owns the initial campaign save. Run it under
+        // the briefing, through its normal pre-Logic boundary. Subsequent ticks
+        // stay parked until the player accepts the first rendered battlefield.
+        if preparing_campaign {
+            state.frontend.screen = GameScreen::InGame;
+        }
         let runtime_pass = Self::service_match_runtime(
             state,
             event_loop,
@@ -1321,6 +1334,19 @@ impl App {
             catch_up_allowed,
             shell_capture.is_some() || hidden_run.is_some(),
         );
+        if preparing_campaign {
+            if state.frontend.screen == GameScreen::InGame {
+                state.frontend.screen = GameScreen::Loading;
+                if runtime_pass.completed_frames > 0
+                    && let Some(start) = &mut state.frontend.campaign_start
+                {
+                    start.phase = CampaignStartPhase::FirstFrame;
+                }
+            } else {
+                // A real terminal transition on the first tick owns its screen.
+                state.frontend.campaign_start = None;
+            }
+        }
         if runtime_pass.quit_requested {
             return Ok(FrameRenderOutcome::Unavailable);
         }
@@ -1898,6 +1924,20 @@ impl App {
                 }
             }
             GameScreen::Loading => {
+                if state.frontend.campaign_start.as_ref().is_some_and(|start| start.phase == CampaignStartPhase::FirstFrame) {
+                    // Submit the first battlefield into the normal offscreen game texture
+                    // before the briefing reuses the shared camera uniform.
+                    let game_depth = state.renderer.upscale_pass.as_ref().map(|up| up.depth_view().clone());
+                    let saved = game_depth.map(|depth| std::mem::replace(&mut state.renderer.depth_view, depth));
+                    let times = render::GameRenderTimes { radar_ms: crate::app::diagnostics::state::radar_presentation_ms(&state.diag,&state.match_state), tooltip_ms, message_ms };
+                    state.frontend.screen = GameScreen::InGame;
+                    let result = render::render_game(state, &mut encoder, times, crate::app::presentation::tactical_composite::CompositeCadence::PerMainTick);
+                    state.frontend.screen = GameScreen::Loading;
+                    if let Some(depth) = saved { state.renderer.depth_view = depth; }
+                    result?;
+                    state.renderer.gpu.queue.submit([encoder.finish()]);
+                    encoder = state.renderer.gpu.device.create_command_encoder(&Default::default());
+                }
                 match crate::app::loading::pump::render_loading_screen(
                     state,
                     &mut encoder,

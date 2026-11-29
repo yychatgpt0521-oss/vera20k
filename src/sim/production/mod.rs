@@ -78,6 +78,7 @@ pub(crate) use self::production_sell::{
     sell_useless_repair_contact, type_refund, undeploy_target,
 };
 pub use self::production_spawn::mark_war_factory_spawn_contact;
+pub use self::production_tech::strip_keeps_type;
 pub use self::production_tech::{
     CameoDrawState, all_build_options_for_owner, build_options_for_types, cameo_draw_state,
     construction_options_for_owner, initial_construction_options,

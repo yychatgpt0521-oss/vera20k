@@ -156,6 +156,7 @@ pub(crate) struct TextEngine {
     font_folder: Option<std::path::PathBuf>,
     /// GAME.FNT's family at each width a [`Fit`] narrows to, as designed
     /// first ([`fnt_font`]).
+    preferred_family: Option<String>,
     original_families: Vec<(f32, String)>,
     /// GAME.FNT's slot and the glyph each of its code points draws with.
     original_slot: Option<u16>,
@@ -223,6 +224,7 @@ impl TextEngine {
             unfetched: Vec::new(),
             arrivals_seen: 0,
             font_folder,
+            preferred_family: None,
             original_families: Vec::new(),
             original_slot: None,
             layouts: HashMap::new(),
@@ -336,6 +338,10 @@ impl TextEngine {
     }
 
     /// Put GAME.FNT ahead of the bundled fonts.
+    pub(crate) fn prefer_sc(&mut self, bytes: Arc<[u8]>) {
+        let families = self.register(Blob::new(Arc::new(bytes)), 0., false);
+        self.preferred_family = families.into_iter().find(|n| matches!(n.as_str(),"Noto Sans CJK SC" | "Noto Sans SC"));
+    }
     pub(crate) fn set_original_font(&mut self, font: fnt_font::FntFont) {
         let first_slot = self.slots.len() as u16;
         self.original_families.clear();
@@ -489,6 +495,7 @@ impl TextEngine {
         lines: &mut Vec<ShapedLine>,
     ) {
         let mut stack: Vec<FontFamilyName<'_>> = Vec::with_capacity(self.bundled_stack.len() + 1);
+        if let Some(family) = &self.preferred_family { stack.push(FontFamilyName::Named(Cow::Borrowed(family))); }
         if let Some(family) = original_family(&self.original_families, fit) {
             stack.push(FontFamilyName::Named(Cow::Borrowed(family)));
         }

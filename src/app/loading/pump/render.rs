@@ -116,13 +116,22 @@ pub(super) fn encode_native_loading_frame(
     scale: ShellScale,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
+    ready_prompt: bool,
 ) -> anyhow::Result<()> {
     let Some(atlas) = native.atlas.as_ref() else {
         return Err(anyhow::anyhow!(
             "native loading atlas was not available for render"
         ));
     };
-    let frame_plan = build_native_loading_frame_plan(
+    prepare_outline_text(
+        &renderer.gpu,
+        &renderer.batch_renderer,
+        &renderer.bit_font,
+        atlas,
+        native.campaign_presentation.as_ref(),
+        [destination.width(), destination.height()],
+    );
+    let mut frame_plan = build_native_loading_frame_plan(
         &renderer.bit_font,
         atlas,
         native.composition.as_ref(),
@@ -134,6 +143,30 @@ pub(super) fn encode_native_loading_frame(
         [renderer.gpu.config.width, renderer.gpu.config.height],
         scale,
     );
+    if ready_prompt {
+        let w = destination.width() as f32;
+        let h = destination.height() as f32;
+        let size = (h / 600.).max(1.);
+        let text = "Press any key to start";
+        let width = (renderer.bit_font.text_width(text) as f32 * size).ceil() as i32;
+        let rect = crate::ui::shell::geom::RectPx::new(
+            ((w - width as f32) * 0.5) as i32,
+            (h * 0.92 - size * renderer.bit_font.cell_height as f32) as i32,
+            width + 1,
+            (size * (renderer.bit_font.cell_height + 2) as f32).ceil() as i32,
+        );
+        frame_plan.text_draws.push(build_native_loading_text_draw(
+            &renderer.bit_font,
+            atlas.solid_texel,
+            text,
+            rect,
+            [1.; 3],
+            ShellAlign::NONE,
+            Some(3.),
+            0.1,
+            size,
+        ));
+    }
     encode_native_loading_plan(
         &renderer.gpu,
         &renderer.shell_surface_presenter,
@@ -152,10 +185,50 @@ struct NativeLoadingTextDraw {
     text: ShellTextDraw,
 }
 
+fn prepare_outline_text(
+    gpu: &GpuContext,
+    batch: &BatchRenderer,
+    font: &BitFont,
+    atlas: &LoadingScreenAtlas,
+    campaign: Option<&CampaignLoadingPresentation>,
+    size: [u32; 2],
+) {
+    let (Some(faces), Some(c)) = (font.outline.as_ref(), campaign) else {
+        return;
+    };
+    if atlas.wide_campaign.is_none() {
+        return;
+    }
+    let mut cache = atlas.outline_text.lock().unwrap();
+    if cache.as_ref().is_some_and(|(s, _)| *s == size) {
+        return;
+    }
+    let label = c
+        .theme
+        .map(|t| t.label)
+        .or(c.widescreen_accent)
+        .unwrap_or([238, 230, 212]);
+    *cache = Some((
+        size,
+        crate::render::campaign_ui::CampaignText::build(
+            gpu,
+            batch,
+            faces,
+            c.title.as_deref().unwrap_or(""),
+            c.briefing.as_deref().unwrap_or(""),
+            label,
+            c.theme.is_some(),
+            size,
+        ),
+    ));
+}
 struct NativeLoadingFramePlan {
+    outline: bool,
     instances: Vec<SpriteInstance>,
     text_draws: Vec<NativeLoadingTextDraw>,
 }
+
+mod widescreen;
 
 fn native_loading_row_layout(
     font: &BitFont,
@@ -654,6 +727,26 @@ fn build_native_loading_frame_plan(
     render_size: [u32; 2],
     scale: ShellScale,
 ) -> NativeLoadingFramePlan {
+    if let Some(campaign) = campaign
+        && let Some((page, meter, aperture)) = atlas.wide_campaign
+        && let Some(plan) = widescreen::plan(
+            font,
+            campaign,
+            page,
+            meter,
+            aperture,
+            progress,
+            render_size,
+            atlas
+                .outline_text
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(_, v)| v.is_some()),
+        )
+    {
+        return plan;
+    }
     let authored = loading_authored_size(render_size, scale);
     let mut instances = build_native_loading_instances(
         atlas,
@@ -752,6 +845,7 @@ fn build_native_loading_frame_plan(
         }
     }
     NativeLoadingFramePlan {
+        outline: false,
         instances,
         text_draws,
     }
@@ -792,6 +886,7 @@ pub(super) fn present_native_loading(
             label: Some("Native Loading Repaint"),
         });
 
+    prepare_outline_text(gpu, batch, font, atlas, campaign, render_size);
     let frame_plan = build_native_loading_frame_plan(
         font,
         atlas,
@@ -838,6 +933,12 @@ fn encode_native_loading_plan(
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let view = presenter.source_render_view();
+    let outline = atlas.outline_text.lock().unwrap();
+    let outline = outline
+        .as_ref()
+        .and_then(|(_, v)| v.as_ref())
+        .filter(|_| frame_plan.outline);
+    let outline_buffer = outline.and_then(|v| batch.create_instance_buffer(gpu, &v.instances));
     let instances = frame_plan.instances;
     let text_draws = frame_plan.text_draws;
     batch.update_camera(
@@ -888,6 +989,9 @@ fn encode_native_loading_plan(
             multiview_mask: None,
         });
         batch.draw_with_buffer_passthrough(&mut pass, &atlas.texture, &buffer, count);
+        if let (Some(layer), Some((buf, count))) = (outline, outline_buffer.as_ref()) {
+            batch.draw_with_buffer_passthrough(&mut pass, &layer.texture, buf, *count);
+        }
         for ((draw, backing_buffer), text_buffer) in text_draws
             .iter()
             .zip(backing_buffers.iter())

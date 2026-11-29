@@ -1894,6 +1894,33 @@ impl ApplicationHandler for App {
             &state.frontend.screen,
             &mut state.match_state.input,
         );
+        if state.frontend.screen == GameScreen::Loading
+            && let WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } = &event
+            && state.frontend.campaign_start.is_some()
+        {
+            if event.state.is_pressed()
+                && !event.repeat
+                && !is_synthetic
+                && state.frontend.campaign_start.as_ref().is_some_and(|start| {
+                    start.phase == crate::app::loading::pump::CampaignStartPhase::WaitingForKey
+                })
+            {
+                state.frontend.campaign_start = None;
+                state
+                    .match_state
+                    .scenario_elapsed_clock
+                    .start(crate::app::match_runtime::frame_pacer::wall_clock_ms());
+                state.platform.frame_pacer.reset_for_new_world();
+                state.frontend.screen = GameScreen::InGame;
+                state.platform.window.request_redraw();
+                log::info!("Campaign started by key");
+            }
+            return;
+        }
         // Playback has presentation-only input. Exit is local and never
         // schedules EventClass EXIT or changes the recorded simulation. A
         // watcher's is presentation-only too: it gives no orders, Tab follows

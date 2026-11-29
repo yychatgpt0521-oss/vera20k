@@ -288,11 +288,12 @@ pub(crate) fn install_world_presentation(
     if let Some(ref fnt) = assets.fnt_file
         && !renderer.bit_font.is_built_from(fnt)
     {
-        renderer.bit_font = crate::render::bit_font::BitFont::from_fnt(
+        renderer.bit_font = crate::render::bit_font::BitFont::from_ui_source(
             &renderer.gpu.device,
             &renderer.gpu.queue,
             &renderer.batch_renderer,
             fnt,
+            platform.game_config.as_ref().map(|c| &c.graphics),
         );
     }
 
@@ -604,11 +605,13 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     // Start_Scenario 00683D21 completes Read_Scenario before switching video
     // mode at 00683DF3. VERA keeps the window the player gave it: the match
     // takes the zoom pass's source size, already current for this window.
+    if state.frontend.campaign_start.is_none() {
     crate::app::loading::pump::present_game_mode_blank(
         &state.platform,
         &state.renderer,
         &state.match_state,
     );
+    }
     // Only fresh startup cancels its outgoing scenario-owned request. Saved
     // loading preserves the process Theme state until ThemeLoad721040.
     state.audio.cancel_scenario_theme_request();
@@ -1012,10 +1015,18 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     match installation {
         Ok(()) => {
             let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-            state.match_state.scenario_elapsed_clock.start(now_ms);
+            if state.frontend.campaign_start.is_none() {
+                state.match_state.scenario_elapsed_clock.start(now_ms);
+            }
             // Main_Game 0x0048CE7E: State_Machine's admission latch.
             state.match_state.match_presentation.modal_latch = true;
-            state.frontend.screen = GameScreen::InGame;
+            state.frontend.screen = if let Some(start) = &mut state.frontend.campaign_start {
+                start.phase = crate::app::loading::pump::CampaignStartPhase::FirstTick;
+                state.platform.window.request_redraw();
+                GameScreen::Loading
+            } else {
+                GameScreen::InGame
+            };
             // The skirmish shell's chrome atlas draws nothing in a match until
             // the in-game menu or a network dialog opens: the menu's opening
             // (`App::enter_in_game_menu_state`) and the frame loop build it
@@ -1040,7 +1051,9 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     .multiplayer_shell_runtime
                     .mark_gameplay_scenario_return_pending();
             }
-            log::info!("Transitioned to InGame after scenario installation");
+            if state.frontend.screen == GameScreen::InGame {
+                log::info!("Transitioned to InGame after scenario installation");
+            }
         }
         Err(err) => {
             state.match_state.startup.clear();
@@ -1048,6 +1061,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 title: crate::i18n::tr("VERA:StartupRejected"),
                 detail: err.clone(),
             };
+            state.frontend.campaign_start = None;
             log::error!("Scenario installation rejected startup: {err}");
         }
     }

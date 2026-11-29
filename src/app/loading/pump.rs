@@ -839,6 +839,19 @@ pub(crate) enum NativeLoadingArt {
     Campaign,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CampaignStartPhase {
+    Installing,
+    FirstTick,
+    FirstFrame,
+    WaitingForKey,
+}
+
+pub(crate) struct CampaignStart {
+    art: NativeLoadingScreenState,
+    pub(crate) phase: CampaignStartPhase,
+}
+
 pub(crate) struct NativeLoadingScreenState {
     pub variant: NativeLoadingArt,
     local_side_index: i32,
@@ -1438,6 +1451,7 @@ fn play_startup_personal_rules(
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // Retiring the Radar FIFO can record an outgoing scenario service.
     crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+    state.frontend.campaign_start = None;
     state
         .frontend
         .multiplayer_shell_runtime
@@ -2088,6 +2102,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
             Ok(Some(mut result)) => {
                 if result.pending_atlases.is_none() {
                     publish_load_complete(
+                        &mut state.frontend,
                         &state.platform,
                         &state.renderer,
                         &mut state.match_state,
@@ -2262,8 +2277,7 @@ fn pump_map_construction(
                 retire_rules_prefix(constructing.rules_prefix.take(), process_assets);
             }
             if result.pending_atlases.is_none() {
-                if let Err(error) = publish_load_complete(
-                    platform,
+                if let Err(error) = publish_load_complete(frontend, platform,
                     renderer,
                     match_state,
                     show_progress,
@@ -2301,6 +2315,7 @@ fn pump_map_construction(
 }
 
 fn publish_load_complete(
+    frontend: &mut crate::app::frontend::state::FrontendState,
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
@@ -2331,6 +2346,18 @@ fn publish_load_complete(
                 platform.capture_client_size.is_some(),
             )?,
         )?;
+    }
+    if result.scenario.startup.campaign().is_some()
+        && platform
+            .game_config
+            .as_ref()
+            .is_some_and(|c| c.gameplay.campaign_wait_for_key)
+        && native.as_ref().is_some_and(|n| n.atlas.is_some())
+    {
+        frontend.campaign_start = native.take().map(|art| CampaignStart {
+            art,
+            phase: CampaignStartPhase::Installing,
+        });
     }
     Ok(())
 }
@@ -2365,8 +2392,7 @@ fn pump_presentation(
             result.pending_atlases = None;
         }
     }
-    if let Err(error) = publish_load_complete(
-        platform,
+    if let Err(error) = publish_load_complete(frontend, platform,
         renderer,
         match_state,
         show_progress,
@@ -3073,12 +3099,41 @@ pub(crate) fn ensure_native_loading_atlas(
         } else {
             None
         };
-        let presentation = super::campaign_presentation::CampaignLoadingPresentation::new(
+        let mut presentation = super::campaign_presentation::CampaignLoadingPresentation::new(
             &metadata,
             csf,
             [renderer.gpu.config.width, renderer.gpu.config.height],
             loading_scale(&renderer.gpu),
         );
+        let themed = platform
+            .game_config
+            .as_ref()
+            .is_some_and(|c| c.graphics.faction_theme);
+        if themed {
+            presentation.theme = Some(crate::render::campaign_ui::Theme::for_side(1));
+        }
+        if let LoadingStage::Prepared(prepared) = &session.stage
+            && let Some(rules) = crate::app::state::active_rules(frontend, match_state)
+        {
+            let ini = &prepared.initial.map_data().ini;
+            let player = ini
+                .section("Basic")
+                .and_then(|s| s.read_name("Player", 32))
+                .unwrap_or("Americans");
+            let country = ini
+                .section(player)
+                .and_then(|s| s.read_name("Country", 128))
+                .unwrap_or(player);
+            if let Some(side) = rules.country_side_index_raw(country).filter(|s| *s >= 0) {
+                if themed {
+                    presentation.theme = Some(crate::render::campaign_ui::Theme::for_side(side));
+                }
+                let accent = crate::app::input::messages::scenario_message_rgb(rules, side)
+                    .map(|v| (v * 255.).round() as u8);
+                presentation.widescreen_accent = Some(accent);
+                log::info!("Widescreen briefing side {side} accent {accent:?}");
+            }
+        }
         let atlas = crate::render::loading_screen_chrome::build_campaign_loading_screen_atlas(
             &renderer.gpu,
             &renderer.batch_renderer,
@@ -3086,6 +3141,7 @@ pub(crate) fn ensure_native_loading_atlas(
             presentation.width,
             &presentation.background_name,
             &presentation.background_palette_name,
+            presentation.theme,
         );
         if atlas.is_none() && !presentation.background_name.is_empty() {
             anyhow::bail!(
@@ -3324,6 +3380,20 @@ fn encode_loading_screen(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<LoadingRenderResult> {
+    if let Some(start) = &frontend.campaign_start {
+        render::encode_native_loading_frame(
+            renderer,
+            &start.art,
+            loading_scale(&renderer.gpu),
+            encoder,
+            destination,
+            matches!(
+                start.phase,
+                CampaignStartPhase::FirstFrame | CampaignStartPhase::WaitingForKey
+            ),
+        )?;
+        return Ok(LoadingRenderResult::NativeRendered);
+    }
     if !is_native_loading_session(frontend) {
         return Ok(LoadingRenderResult::GenericFallback);
     }
@@ -3371,6 +3441,7 @@ fn encode_loading_screen(
         loading_scale(&renderer.gpu),
         encoder,
         destination,
+        false,
     )?;
     Ok(LoadingRenderResult::NativeRendered)
 }
@@ -3379,6 +3450,13 @@ fn encode_loading_screen(
 /// owns acknowledgement, continuation and terminal disposition as one step.
 pub(crate) fn after_loading_frame_presented(state: &mut AppState) -> anyhow::Result<()> {
     if !matches!(state.frontend.screen, GameScreen::Loading) {
+        return Ok(());
+    }
+    if let Some(start) = state.frontend.campaign_start.as_mut() {
+        if start.phase == CampaignStartPhase::FirstFrame {
+            start.phase = CampaignStartPhase::WaitingForKey;
+            log::info!("Campaign first battlefield frame prepared; waiting for key");
+        }
         return Ok(());
     }
     // The black frame is up: the scenario is read under it on the next frame.
@@ -3513,6 +3591,7 @@ fn fail_loading_with(
     err: anyhow::Error,
     notify: bool,
 ) {
+    state.frontend.campaign_start = None;
     log::warn!("Could not load map: {err:#}");
     let campaign_room = state.match_state.session.campaign_room().is_some();
     let campaign_replay = state

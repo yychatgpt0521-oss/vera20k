@@ -812,7 +812,7 @@ impl App {
             .as_ref()
             .and_then(crate::render::shell_ui_style_assets::load_game_font);
         let bit_font = match startup_fnt.as_ref() {
-            Some(fnt) => BitFont::from_fnt(&gpu.device, &gpu.queue, &batch_renderer, fnt),
+            Some(fnt) => BitFont::from_ui_source(&gpu.device, &gpu.queue, &batch_renderer, fnt, game_config.as_ref().map(|c| &c.graphics)),
             None => BitFont::without_fnt(&gpu.device, &gpu.queue, &batch_renderer),
         };
         let outcome_banner_art = startup_asset_manager.as_ref().and_then(|assets| {
@@ -1382,6 +1382,7 @@ impl App {
                 screen: GameScreen::default(),
                 scenario_catalog,
                 skirmish_modes,
+                campaign_start: None,
                 loading_session: None,
                 frontend_main_rng: crate::sim::rng::MainRng::new(u64::from(frontend_seed.value)),
                 startup_rng_seed: frontend_seed.value,

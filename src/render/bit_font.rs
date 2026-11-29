@@ -17,6 +17,8 @@
 //!   - [`BitFont::build_text`] for sprite-instance emission
 //!   - [`BitFont::missing_color_xor`] for caller-side tint adjustment
 
+mod outline;
+pub(crate) use outline::{Typesetter, UiFaces};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -131,6 +133,7 @@ pub(crate) struct BitFontCaptureObservation<'a> {
 /// accessors `expect` Some -- production callers always populate via
 /// `from_fnt`/`without_fnt`).
 pub struct BitFont {
+    pub(crate) outline: Option<UiFaces>,
     source_identity: Option<crate::assets::fnt_file::FntSourceIdentity>,
     /// The engine's glyph atlas as of this frame ([`Self::begin_frame`]).
     pub(crate) atlas_texture: Option<BatchTexture>,
@@ -352,7 +355,7 @@ impl BitFont {
         if self.cells_only {
             return true;
         }
-        self.fit.get() == Fit::NONE
+        self.outline.is_none() && self.fit.get() == Fit::NONE
             && !self.glyphs.is_empty()
             && text.chars().all(|c| match c {
                 '\t' | '\r' | '\n' | ' ' => true,
@@ -934,6 +937,7 @@ impl BitFont {
     pub fn without_fnt(device: &wgpu::Device, queue: &wgpu::Queue, batch: &BatchRenderer) -> Self {
         let engine = TextEngine::without_fnt(Some((device, queue, batch)));
         Self {
+            outline: None,
             source_identity: None,
             atlas_texture: engine.atlas_texture().cloned(),
             glyphs: HashMap::new(),
@@ -990,6 +994,17 @@ impl BitFont {
     fn missing_glyph_record(fnt: &FntFile) -> Option<FntGlyph> {
         fnt.glyph(MISSING_GLYPH_CODEPOINT)
             .map(Self::missing_glyph_stand_in)
+    }
+
+    pub(crate) fn from_ui_source(device: &wgpu::Device, queue: &wgpu::Queue, batch: &BatchRenderer, fnt: &FntFile, config: Option<&crate::util::config::GraphicsConfig>) -> Self {
+        let mut font = Self::from_fnt(device,queue,batch,fnt);
+        if let Some(config) = config && let Some(path) = config.ui_font.as_deref() {
+            match UiFaces::open(path, config.ui_font_bold.as_deref(), fnt) {
+                Ok(faces) => { font.engine.get_mut().prefer_sc(faces.regular_bytes()); font.outline=Some(faces); }
+                Err(err) => log::warn!("Experimental UI font unavailable: {err:#}"),
+            }
+        }
+        font
     }
 
     pub fn from_fnt(
@@ -1057,6 +1072,7 @@ impl BitFont {
         );
 
         Self {
+            outline: None,
             source_identity: fnt.source_identity().cloned(),
             atlas_texture: engine.atlas_texture().cloned(),
             glyphs,
@@ -1083,6 +1099,7 @@ pub(crate) mod tests {
     /// A GPU-free font that shapes every text with the bundled fonts alone.
     pub(crate) fn make_vector_test_font() -> BitFont {
         BitFont {
+            outline: None,
             source_identity: None,
             atlas_texture: None,
             glyphs: HashMap::new(),
@@ -1125,6 +1142,7 @@ pub(crate) mod tests {
             );
         }
         BitFont {
+            outline: None,
             source_identity: None,
             atlas_texture: None,
             glyphs,
