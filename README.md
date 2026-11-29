@@ -23,6 +23,37 @@ VERA20K is made by gamers, for gamers, and gamers have the final say in where it
 
 <img src="docs/images/vera20k-screenshots.png" alt="VERA20K skirmish setup screen and in-game view" width="100%">
 
+## Experimental Features
+
+### Experimental Campaign Loading Screen
+
+The `vera20k_experiment-features` branch includes an opt-in 16:9 campaign
+loading layout with faction colors, a progress meter fitted to its frame,
+and an optional wait-for-key prompt. The optional Noto Sans CJK SC font
+also applies to in-game briefings, sidebar text, tooltips, and menus.
+
+1. Set the environment variable `VERA20K_CAMPAIGN_WIDE=1` before starting
+   the game. This enables the widescreen layout when the campaign artwork
+   and window aspect ratio are compatible.
+2. To enable the optional palette, font, or prompt, add the applicable keys
+   to your local `config.toml`. Use your own font paths. If a section already
+   exists, add the keys to that section.
+
+```toml
+[experimental]
+faction_theme = true
+ui_font = "path/to/NotoSansCJK-Regular.ttc"
+ui_font_bold = "path/to/NotoSansCJK-Bold.ttc"
+
+[gameplay]
+campaign_wait_for_key = true
+```
+
+To restore the standard loading experience, unset the environment variable
+and remove the optional keys above. The earlier prototype was playtested at
+2560×1440 and 3840×2160. This upstream integration builds on Windows and
+awaits a fresh in-game check.
+
 ## Download and play
 
 1. Install Red Alert 2: Yuri's Revenge from Steam or the EA app.
