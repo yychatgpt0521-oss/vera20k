@@ -301,6 +301,19 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     if super::chat::skirmish_spawn_mouse(state, button, pressed) {
         return;
     }
+    if crate::app::presentation::per_factory_bar::handle_pointer(state, button, pressed) {
+        crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            &state.process_assets,
+            &mut state.audio,
+            &state.persistence,
+        );
+        return;
+    }
     match crate::app::input::chrome_input::mouse_button(state, button, pressed) {
         ChromeRoute::Tactical => tactical_mouse(
             &state.platform,

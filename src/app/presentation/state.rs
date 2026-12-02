@@ -238,6 +238,8 @@ pub(crate) struct MatchPresentationState {
     #[cfg(feature = "phobos")]
     pub(crate) placement_preview_art:
         std::cell::RefCell<super::placement_preview::PlacementPreviewArt>,
+    /// Experimental ①＋② Per-Factory Production Queue UI state, layout and HUD.
+    pub(crate) per_factory_bar: super::per_factory_bar::PerFactoryBarState,
     /// Phobos left superweapon sidebar: `uimd.ini` settings, toggle state,
     /// filtered order and computed geometry.
     #[cfg(feature = "phobos")]

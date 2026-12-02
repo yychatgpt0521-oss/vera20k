@@ -1623,6 +1623,8 @@ fn upload_to_gpu(
     pool.upload_following("sidebar_label_text", &sidebar.label_text, text_camera);
     pool.upload_following("sidebar_cameo_overlay", &sidebar.cameo_overlay, ui_camera);
     pool.upload_following("sidebar_text", &sidebar.text, text_camera);
+    pool.upload("per_factory_fill", &sidebar.per_factory_fill);
+    pool.upload("per_factory_text", &sidebar.per_factory_text);
     #[cfg(feature = "phobos")]
     {
         pool.upload("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome);

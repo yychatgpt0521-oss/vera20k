@@ -1200,6 +1200,17 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Prerequisite);
                 }
+                if rules.general.per_factory_queues {
+                    return production::enqueue_at_factory(
+                        self,
+                        rules,
+                        command_owner,
+                        *type_id,
+                        None,
+                        &[],
+                        frame_effects,
+                    );
+                }
                 production::enqueue_by_type(
                     self,
                     rules,
@@ -1209,7 +1220,42 @@ impl Simulation {
                     false,
                 )
             }
+            Command::QueueProductionAtFactory {
+                type_id,
+                building_id,
+                scope_buildings,
+            } => {
+                if rules.general.per_factory_queues {
+                    production::enqueue_at_factory(
+                        self,
+                        rules,
+                        command_owner,
+                        *type_id,
+                        *building_id,
+                        scope_buildings,
+                        frame_effects,
+                    )
+                } else {
+                    production::enqueue_by_type(
+                        self,
+                        rules,
+                        command_owner,
+                        *type_id,
+                        frame_effects,
+                        false,
+                    )
+                }
+            }
             Command::SuspendProduction { category } => {
+                if rules.general.per_factory_queues {
+                    return CommandRefusal::Other.unless(production::suspend_at_factory(
+                        self,
+                        command_owner,
+                        *category,
+                        None,
+                        None,
+                    ));
+                }
                 CommandRefusal::Other.unless(production::suspend_production(
                     &self.interner,
                     &mut self.production,
@@ -1217,6 +1263,29 @@ impl Simulation {
                     command_owner,
                     *category,
                 ))
+            }
+            Command::SuspendProductionAtFactory {
+                category,
+                building_id,
+                type_id,
+            } => {
+                if rules.general.per_factory_queues {
+                    CommandRefusal::Other.unless(production::suspend_at_factory(
+                        self,
+                        command_owner,
+                        *category,
+                        *building_id,
+                        *type_id,
+                    ))
+                } else {
+                    CommandRefusal::Other.unless(production::suspend_production(
+                        &self.interner,
+                        &mut self.production,
+                        &self.session,
+                        command_owner,
+                        *category,
+                    ))
+                }
             }
             Command::TogglePrimaryFactory { entity_id } => {
                 // Event17 4C718F resolves a Building, then6386E0 receives
@@ -1291,6 +1360,18 @@ impl Simulation {
                 )
             }
             Command::CancelProductionByType { type_id, all } => {
+                if rules.general.per_factory_queues {
+                    return CommandRefusal::Other.unless(production::cancel_at_factory(
+                        self,
+                        rules,
+                        command_owner,
+                        *type_id,
+                        None,
+                        &[],
+                        *all,
+                        frame_effects,
+                    ));
+                }
                 CommandRefusal::Other.unless(production::cancel_production_for_owner(
                     self,
                     rules,
@@ -1305,6 +1386,40 @@ impl Simulation {
                     *all,
                     frame_effects,
                 ))
+            }
+            Command::CancelProductionAtFactory {
+                type_id,
+                building_id,
+                scope_buildings,
+                all,
+            } => {
+                if rules.general.per_factory_queues {
+                    CommandRefusal::Other.unless(production::cancel_at_factory(
+                        self,
+                        rules,
+                        command_owner,
+                        *type_id,
+                        *building_id,
+                        scope_buildings,
+                        *all,
+                        frame_effects,
+                    ))
+                } else {
+                    CommandRefusal::Other.unless(production::cancel_production_for_owner(
+                        self,
+                        rules,
+                        command_owner,
+                        crate::sim::production::ProductionCancellation::Type {
+                            type_id: (*type_id).into(),
+                            naval: self
+                                .interner
+                                .object_type(*type_id, rules)
+                                .is_some_and(|object| object.naval),
+                        },
+                        *all,
+                        frame_effects,
+                    ))
+                }
             }
             // EventClass::Execute @ 0x004C6CB0, SELL arm 0x004C6F12:
             // the prefix above detaches Planning (4C6F20), then +90/alive

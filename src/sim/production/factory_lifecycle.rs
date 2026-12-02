@@ -10,7 +10,8 @@
 use super::CancelOutcome;
 use super::can_build::{check_build_limit, find_factory};
 use super::factory::{
-    AbandonedObject, EnqueueOutcome, FactoryHolder, held_time_to_build, object_time_to_build,
+    AbandonedObject, EnqueueOutcome, FactoryHolder, held_time_to_build,
+    held_time_to_build_with_speed, object_time_to_build_with_speed,
 };
 use super::production_tech::{
     factory_category_for_building, production_category_for_object, strip_keeps,
@@ -449,7 +450,8 @@ pub(super) fn start_active_production(
         .entities
         .get_mut(stable_id)?
         .record_production_start_price(start_price);
-    let time_to_build = object_time_to_build(
+    let single_factory_speed = matches!(holder, FactoryHolder::PlayerBuilding(..));
+    let time_to_build = object_time_to_build_with_speed(
         &sim.interner,
         &sim.houses,
         &sim.power_states,
@@ -457,6 +459,7 @@ pub(super) fn start_active_production(
         rules,
         owner_id,
         obj,
+        single_factory_speed,
     );
     let frame = sim.session.binary_frame();
     let money = crate::sim::credit_income::available_money(&sim.houses, owner_id);
@@ -1032,7 +1035,7 @@ pub(super) fn refund_failed_delivery(
 /// cannot combine an entity ID with another owner's type or factory category.
 pub(super) struct ReadyFactoryObject {
     owner: InternedId,
-    category: ProductionCategory,
+    holder: FactoryHolder,
     entity_id: u64,
 }
 
@@ -1047,9 +1050,8 @@ impl ReadyFactoryObject {
         production: &mut ProductionState,
         session: &ScenarioSession,
     ) {
-        production.edit_factories().complete_production(
-            self.owner,
-            self.category,
+        production.edit_factories().complete_production_holder(
+            self.holder,
             session.binary_frame(),
         );
     }
@@ -1063,6 +1065,16 @@ impl ReadyFactoryObject {
         selection: super::ProductionSelection,
         effects: &mut FrameEffects<'_>,
     ) {
+        if matches!(self.holder, FactoryHolder::PlayerBuilding(..)) {
+            super::per_factory::promote_or_remove_holder(
+                sim,
+                rules,
+                self.owner,
+                self.holder,
+                effects,
+            );
+            return;
+        }
         // HousePlace4FB2C7 retains its original nonnegative index. Let
         // HouseAbandon's shared BuildCat0/NULL-held admission decide retention,
         // including a consumed wall whose entity has already expired.
@@ -1090,19 +1102,35 @@ pub(super) fn ready_object(
     category: ProductionCategory,
     type_id: InternedId,
 ) -> Option<ReadyFactoryObject> {
-    let object = production
+    if let Some(object) = production
         .factories()
-        .view(owner, category)?
-        .complete_object()?;
-    if object.type_id != type_id {
-        return None;
+        .view(owner, category)
+        .and_then(|v| v.complete_object())
+        && object.type_id == type_id
+        && let Some(entity_id) = object.entity_id.filter(|&id| entities.contains(id))
+    {
+        return Some(ReadyFactoryObject {
+            owner,
+            holder: FactoryHolder::House(owner, category),
+            entity_id,
+        });
     }
-    let entity_id = object.entity_id.filter(|&id| entities.contains(id))?;
-    Some(ReadyFactoryObject {
-        owner,
-        category,
-        entity_id,
-    })
+    for (building_id, factory) in production
+        .factories()
+        .player_building_factories(owner, category)
+    {
+        if let Some(object) = factory.view().complete_object()
+            && object.type_id == type_id
+            && let Some(entity_id) = object.entity_id.filter(|&id| entities.contains(id))
+        {
+            return Some(ReadyFactoryObject {
+                owner,
+                holder: FactoryHolder::PlayerBuilding(building_id, category),
+                entity_id,
+            });
+        }
+    }
+    None
 }
 
 /// Read-only identity of a completed building held by the existing House
@@ -1390,6 +1418,7 @@ pub(in crate::sim) fn delete_building_factory(
 ) {
     if game_active {
         super::factory_ai::detach_all(sim, rules, building, effects);
+        super::per_factory::cleanup_building(sim, rules, building, effects);
     }
     sim.production
         .edit_factories()
@@ -1408,6 +1437,7 @@ pub(in crate::sim) fn detach_building_production(
     effects: &mut FrameEffects<'_>,
 ) {
     super::factory_ai::detach_all(sim, rules, building, effects);
+    super::per_factory::cleanup_building(sim, rules, building, effects);
     let Some((owner, category, factory_rtti)) =
         sim.substrate.entities.get(building).and_then(|entity| {
             let object = entity_object_type(&sim.interner, entity, rules)?;
@@ -1641,8 +1671,9 @@ pub(in crate::sim) fn refresh_factory_rates_for_house(
         .holders_insertion_ordered()
         .filter(|(_, factory)| factory.owner() == owner)
         .map(|(holder, factory)| {
+            let single_factory_speed = matches!(holder, FactoryHolder::PlayerBuilding(..));
             let time = factory.object().map_or(0, |held| {
-                held_time_to_build(
+                held_time_to_build_with_speed(
                     entities,
                     interner,
                     houses,
@@ -1650,6 +1681,7 @@ pub(in crate::sim) fn refresh_factory_rates_for_house(
                     production.live_rules(),
                     rules,
                     held,
+                    single_factory_speed,
                 )
             });
             (holder, time)
@@ -1719,6 +1751,20 @@ pub(crate) fn validate_restored_factory_state(
                     .is_some_and(|object| object.completion_accounted)
                 {
                     return Err(fail(owner, "building factory accounted a completion"));
+                }
+            }
+            FactoryHolder::PlayerBuilding(building, key_category) => {
+                if category != key_category {
+                    return Err(fail(owner, "registry key disagrees with factory category"));
+                }
+                let held_by_owner = entities.get(building).is_some_and(|entity| {
+                    entity.category() == EntityCategory::Structure && entity.owner() == owner
+                });
+                if !held_by_owner {
+                    return Err(fail(
+                        owner,
+                        "player building factory is absent or another house's",
+                    ));
                 }
             }
         }

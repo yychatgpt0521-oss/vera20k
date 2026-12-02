@@ -1293,6 +1293,7 @@ impl App {
                     added_part_huds: Default::default(),
                     chrome_paint: Default::default(),
                     sidebar_huds: Default::default(),
+                    per_factory_bar: Default::default(),
                     minimap_hud: Default::default(),
                     added_grid_scroll: Vec::new(),
                     tooltips: startup_tooltips,

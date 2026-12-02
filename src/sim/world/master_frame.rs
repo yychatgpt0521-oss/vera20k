@@ -881,6 +881,14 @@ impl Simulation {
                     &self.ext_modules,
                     &mut self.houses,
                 );
+                if rules.general.per_factory_queues {
+                    production::deliver_completed_per_factory_mobiles(
+                        self,
+                        rules,
+                        overlay_registry,
+                        effects,
+                    );
+                }
                 #[cfg(any(test, feature = "test-support"))]
                 trace_house_ai_activation_order(
                     &mut self.house_ai_activation_order_test_trace,

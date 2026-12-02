@@ -1581,6 +1581,86 @@ fn scan_factories<'a>(
     candidate
 }
 
+/// Every live, owned, online factory building of `owner` eligible to produce
+/// `obj` under retail + Ares rules (matching `Factory=`, `Naval=`, ownable
+/// bits, `ares_can_be_built_at`, and online status), in deterministic house
+/// building order with primary factories listed first.
+pub(crate) fn eligible_factory_buildings(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+    require_online: bool,
+) -> Vec<u64> {
+    let Some(house) = houses.get(&owner) else {
+        return Vec::new();
+    };
+    let ares = rules.ares_form();
+    if can_build(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        obj,
+        true,
+        true,
+    ) != CanBuild::Yes
+    {
+        return Vec::new();
+    }
+    let factory_type = FactoryType::for_category(obj.category);
+    let double_owned = session.rule_policy().double_owned();
+    let ownable = get_ownable(obj, rules, double_owned);
+    let naval_unit = obj.category == ObjectCategory::Vehicle && obj.naval;
+    let mut primaries = Vec::new();
+    let mut others = Vec::new();
+    for FactoryCandidate {
+        id,
+        building,
+        building_type,
+        factory_type: building_factory_type,
+    } in factory_candidates(entities, interner, rules, house)
+    {
+        if building_factory_type != factory_type {
+            continue;
+        }
+        if require_online && (!building.building_online() || (ares && building.deactivated.is_offline())) {
+            continue;
+        }
+        if ownable & get_ownable(building_type, rules, double_owned) == 0 {
+            continue;
+        }
+        if obj.category != ObjectCategory::Aircraft && building_type.naval != naval_unit {
+            continue;
+        }
+        if ares && !ares_can_be_built_at(rules, obj, building_type) {
+            continue;
+        }
+        if production.is_primary_factory(id) {
+            primaries.push(id);
+        } else {
+            others.push(id);
+        }
+    }
+    primaries.extend(others);
+    primaries
+}
+
 /// Building448070/448160's primary peer group: the same raw nonzero
 /// BuildingType+EB8 Factory value (`0x004480D5`, `0x004481CB`) and the same
 /// Naval byte (`0x004480DD..0x00448102`, `0x004481D3..0x004481F2`). Raw

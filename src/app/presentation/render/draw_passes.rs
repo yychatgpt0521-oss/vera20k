@@ -1454,6 +1454,15 @@ pub(super) fn dispatch_draw_passes(
         .selection_overlay
         .as_ref()
         .map(|o| o.white_texture());
+    // Experimental ①＋② Per-Factory Production Queue bar & floating drawer.
+    draw_pooled_ui(&mut pass, &renderer.batch_renderer, pool, solid, "per_factory_fill");
+    draw_pooled_ui(
+        &mut pass,
+        &renderer.batch_renderer,
+        pool,
+        Some(renderer.bit_font.atlas()),
+        "per_factory_text",
+    );
     // VERA: the client modules' panels (`ui.wasm`, RFC 0001 section 10)
     // over the battlefield and the sidebar, where the pointer reaches them
     // before the chrome (`ui_modules::tree`), under the message rows.

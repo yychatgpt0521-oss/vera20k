@@ -81,6 +81,12 @@ pub(crate) fn sidebar_scroll_command(
     if crate::app::input::campaign_input::is_locked(match_state) {
         return;
     }
+    if crate::app::presentation::per_factory_bar::handle_wheel(
+        match_state,
+        action == WheelAction::SidebarDown,
+    ) {
+        return;
+    }
     let Some(visible_rows) = current_sidebar_view(&match_state.match_presentation)
         .map(|view| view.layout.side2_tile_count)
     else {
@@ -194,13 +200,65 @@ fn sidebar_cameo_press(
     };
     let queue = local_queue_view(frontend, match_state);
     let type_iid = local_interned(&match_state.sim_runtime, type_id);
+    let per_factory_queues = crate::app::state::active_rules(frontend, match_state)
+        .is_some_and(|rules| rules.general.per_factory_queues);
     let linked_factory = preferred_command_owner(&match_state.sim_runtime).and_then(|owner| {
         let sim = &match_state.sim_runtime.runtime()?.simulation;
+        let owner_id = sim.interner().get(&owner)?;
+        let tid = type_iid?;
+        if per_factory_queues {
+            let target = crate::app::presentation::per_factory_bar::current_command_target(
+                frontend,
+                match_state,
+                persistence,
+                category,
+            );
+            let mut best: Option<(
+                crate::sim::production::BuildQueueState,
+                Option<(crate::sim::intern::InternedId, u64)>,
+                u16,
+            )> = None;
+            for (bid, factory) in sim
+                .production()
+                .factories()
+                .player_building_factories(owner_id, category)
+            {
+                if let Some(tb) = target.target_building
+                    && bid != tb
+                {
+                    continue;
+                }
+                if target.target_building.is_none()
+                    && !target.scope_buildings.is_empty()
+                    && !target.scope_buildings.contains(&bid)
+                {
+                    continue;
+                }
+                let view = factory.view();
+                if view.object.is_none_or(|o| o.type_id != tid) {
+                    continue;
+                }
+                let state = view.cameo_state();
+                let complete = view
+                    .complete_object()
+                    .and_then(|object| object.entity_id.map(|held| (object.type_id, held)));
+                let rank = match state {
+                    crate::sim::production::BuildQueueState::Done => 10_000,
+                    crate::sim::production::BuildQueueState::Building => 5_000 + view.progress,
+                    crate::sim::production::BuildQueueState::Paused => 1_000 + view.progress,
+                    crate::sim::production::BuildQueueState::Queued => view.progress,
+                };
+                if best.as_ref().is_none_or(|(_, _, prev_rank)| rank > *prev_rank) {
+                    best = Some((state, complete, rank));
+                }
+            }
+            return best.map(|(s, c, _)| (s, c));
+        }
         match_state
             .match_presentation
             .sidebar_projection
             .model
-            .cameo_factory(sim, sim.interner().get(&owner)?, type_iid?)
+            .cameo_factory(sim, owner_id, tid)
             .map(|factory| {
                 (
                     factory.cameo_state(),
@@ -217,6 +275,32 @@ fn sidebar_cameo_press(
     // box: a change there waits for the next scenario.
     let building_production_queue = crate::app::state::active_rules(frontend, match_state)
         .is_some_and(|rules| rules.general.building_production_queue);
+    // In PerFactoryQueues mode, structure clicks stay allowed whenever at least
+    // one eligible Construction Yard in the active scope is still idle.
+    let per_factory_has_idle_structure = per_factory_queues
+        && sidebar_eva::is_structure_strip(category)
+        && {
+            let slots = crate::app::presentation::per_factory_bar::local_factory_slots(
+                frontend,
+                match_state,
+            );
+            let target = crate::app::presentation::per_factory_bar::current_command_target(
+                frontend,
+                match_state,
+                persistence,
+                category,
+            );
+            slots.iter().any(|slot| {
+                slot.queue_category == category
+                    && slot.active_type_id.is_none()
+                    && target
+                        .target_building
+                        .is_none_or(|tb| slot.building_id == tb)
+                    && (target.target_building.is_some()
+                        || target.scope_buildings.is_empty()
+                        || target.scope_buildings.contains(&slot.building_id))
+            })
+        };
     let click = sidebar_eva::cameo_click_with_queue(
         &queue,
         category,
@@ -231,7 +315,7 @@ fn sidebar_cameo_press(
         }),
         press,
         at_build_limit,
-        building_production_queue,
+        building_production_queue || per_factory_has_idle_structure,
     );
     // VERA's own modifiers, all behind the Options page's Shift-Click Batch
     // Queue (`[VERA] ShiftQueue=`): Shift + right cancels a running build and

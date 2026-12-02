@@ -61,7 +61,31 @@ impl ProductionState {
         at_build_limit: bool,
         force: bool,
     ) -> EnqueueOutcome {
-        let outcome = self.factories.enqueue(
+        self.enqueue_at(
+            super::FactoryHolder::House(owner, category),
+            owner,
+            category,
+            type_id,
+            cost,
+            max_queued,
+            at_build_limit,
+            force,
+        )
+    }
+
+    pub(in crate::sim::production) fn enqueue_at(
+        &mut self,
+        holder: super::FactoryHolder,
+        owner: InternedId,
+        category: ProductionCategory,
+        type_id: InternedId,
+        cost: i32,
+        max_queued: i32,
+        at_build_limit: bool,
+        force: bool,
+    ) -> EnqueueOutcome {
+        let outcome = self.factories.enqueue_at(
+            holder,
             owner,
             category,
             type_id,

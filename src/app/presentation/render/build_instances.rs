@@ -141,6 +141,8 @@ pub(super) struct SidebarInstances {
     pub label_overlay: Vec<SpriteInstance>,
     pub label_text: Vec<SpriteInstance>,
     pub text: Vec<SpriteInstance>,
+    pub per_factory_fill: Vec<SpriteInstance>,
+    pub per_factory_text: Vec<SpriteInstance>,
     #[cfg(feature = "phobos")]
     pub sw_sidebar_chrome: Vec<SpriteInstance>,
     #[cfg(feature = "phobos")]
@@ -2045,6 +2047,14 @@ pub(super) fn build_sidebar_instances(
         match_state,
         persistence,
     );
+    let (per_factory_fill, per_factory_text) =
+        crate::app::presentation::per_factory_bar::build_instances(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            persistence,
+        );
 
     SidebarInstances {
         chrome,
@@ -2066,6 +2076,8 @@ pub(super) fn build_sidebar_instances(
         label_overlay: cameo_layers.label_overlay,
         label_text,
         text: status_text,
+        per_factory_fill,
+        per_factory_text,
         #[cfg(feature = "phobos")]
         sw_sidebar_chrome: sw_sidebar.chrome,
         #[cfg(feature = "phobos")]

@@ -1742,6 +1742,31 @@ pub enum Command {
     /// `HouseClass::Abandon_Production @ 0x004FAA10`: cancel a queued copy, or
     /// every copy, of this type and then the active build of it.
     CancelProductionByType { type_id: InternedId, all: bool },
+    /// Experimental `PerFactoryQueues=yes`: start/queue `type_id` at an
+    /// explicit factory `building_id`, or load-balance across `scope_buildings`
+    /// (empty = all eligible factories owned by the house).
+    QueueProductionAtFactory {
+        type_id: InternedId,
+        building_id: Option<u64>,
+        #[serde(default)]
+        scope_buildings: Vec<u64>,
+    },
+    /// Experimental `PerFactoryQueues=yes`: cancel queued/active copies of
+    /// `type_id` at an explicit `building_id` or across `scope_buildings`.
+    CancelProductionAtFactory {
+        type_id: InternedId,
+        building_id: Option<u64>,
+        #[serde(default)]
+        scope_buildings: Vec<u64>,
+        all: bool,
+    },
+    /// Experimental `PerFactoryQueues=yes`: hold production at `building_id`
+    /// (or matching running factories of `category`).
+    SuspendProductionAtFactory {
+        category: ProductionCategory,
+        building_id: Option<u64>,
+        type_id: Option<InternedId>,
+    },
     /// Sell a building, refunding a percentage of its cost and despawning it.
     SellBuilding { entity_id: u64 },
     /// Toggle repair mode on a building (spend credits to heal over time).
@@ -1940,8 +1965,10 @@ impl Command {
     pub(crate) fn interned_ids(&self) -> impl Iterator<Item = InternedId> {
         let ids = match self {
             Self::QueueProduction { type_id }
+            | Self::QueueProductionAtFactory { type_id, .. }
             | Self::PlaceReadyBuilding { type_id, .. }
-            | Self::CancelProductionByType { type_id, .. } => [Some(*type_id), None],
+            | Self::CancelProductionByType { type_id, .. }
+            | Self::CancelProductionAtFactory { type_id, .. } => [Some(*type_id), None],
             Self::LaunchSuperWeapon { sw_type_id, .. } => [Some(*sw_type_id), None],
             Self::CompletePaidSuperWeapon { selection, .. }
             | Self::CancelPaidSuperWeapon { selection }
@@ -1960,6 +1987,7 @@ impl Command {
             | Self::UndeployBuilding { .. }
             | Self::SetRally { .. }
             | Self::SuspendProduction { .. }
+            | Self::SuspendProductionAtFactory { .. }
             | Self::CycleProducerFocus { .. }
             | Self::SellBuilding { .. }
             | Self::ToggleRepair { .. }
@@ -2015,9 +2043,12 @@ impl Command {
             | Self::UndeployBuilding { .. }
             | Self::SetRally { .. }
             | Self::QueueProduction { .. }
+            | Self::QueueProductionAtFactory { .. }
             | Self::SuspendProduction { .. }
+            | Self::SuspendProductionAtFactory { .. }
             | Self::PlaceReadyBuilding { .. }
             | Self::CancelProductionByType { .. }
+            | Self::CancelProductionAtFactory { .. }
             | Self::SellBuilding { .. }
             | Self::ToggleRepair { .. }
             | Self::EjectBunker { .. }

@@ -55,7 +55,29 @@ pub(crate) fn queue_build_by_type(
         return;
     };
     let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+    let per_factory_target = crate::app::state::active_rules(frontend, match_state)
+        .filter(|rules| rules.general.per_factory_queues)
+        .and_then(|rules| rules.object(type_id))
+        .map(|obj| {
+            let category = crate::sim::production::category_for_object(obj);
+            crate::app::presentation::per_factory_bar::current_command_target(
+                frontend,
+                match_state,
+                persistence,
+                category,
+            )
+        });
     for _ in 0..repeat.max(1) {
+        let cmd = match &per_factory_target {
+            Some(target) => Command::QueueProductionAtFactory {
+                type_id: type_interned,
+                building_id: target.target_building,
+                scope_buildings: target.scope_buildings.clone(),
+            },
+            None => Command::QueueProduction {
+                type_id: type_interned,
+            },
+        };
         schedule_command(
             platform,
             renderer,
@@ -66,9 +88,7 @@ pub(crate) fn queue_build_by_type(
             sfx_player,
             persistence,
             &owner,
-            Command::QueueProduction {
-                type_id: type_interned,
-            },
+            cmd,
         );
     }
     log::info!(
@@ -93,6 +113,41 @@ pub(crate) fn suspend_build(
     let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
         return;
     };
+    if let Some(category) = crate::app::state::active_rules(frontend, match_state)
+        .filter(|rules| rules.general.per_factory_queues)
+        .and_then(|rules| rules.object(type_id))
+        .map(crate::sim::production::category_for_object)
+    {
+        let target = crate::app::presentation::per_factory_bar::current_command_target(
+            frontend,
+            match_state,
+            persistence,
+            category,
+        );
+        let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+        schedule_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            process_assets,
+            sfx_player,
+            persistence,
+            &owner,
+            Command::SuspendProductionAtFactory {
+                category,
+                building_id: target.target_building,
+                type_id: Some(type_interned),
+            },
+        );
+        log::info!(
+            "Per-factory build hold command queued: owner={} type={} issue_frame=current",
+            owner,
+            type_id
+        );
+        return;
+    }
     let record = match_state.sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
         sim.encode_production_record(
@@ -139,6 +194,29 @@ pub(crate) fn cancel_build_by_type(
         return;
     };
     let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+    let cmd = if let Some(category) = crate::app::state::active_rules(frontend, match_state)
+        .filter(|rules| rules.general.per_factory_queues)
+        .and_then(|rules| rules.object(type_id))
+        .map(crate::sim::production::category_for_object)
+    {
+        let target = crate::app::presentation::per_factory_bar::current_command_target(
+            frontend,
+            match_state,
+            persistence,
+            category,
+        );
+        Command::CancelProductionAtFactory {
+            type_id: type_interned,
+            all,
+            building_id: target.target_building,
+            scope_buildings: target.scope_buildings,
+        }
+    } else {
+        Command::CancelProductionByType {
+            type_id: type_interned,
+            all,
+        }
+    };
     schedule_command(
         platform,
         renderer,
@@ -149,10 +227,7 @@ pub(crate) fn cancel_build_by_type(
         sfx_player,
         persistence,
         &owner,
-        Command::CancelProductionByType {
-            type_id: type_interned,
-            all,
-        },
+        cmd,
     );
     log::info!(
         "Build cancel-by-type queued: owner={} type={} all={} issue_frame=current",

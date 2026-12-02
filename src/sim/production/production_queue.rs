@@ -1663,18 +1663,40 @@ pub fn ready_buildings_for_owner(
     let Some(owner_id) = interner.get(owner) else {
         return Vec::new();
     };
-    [ProductionCategory::Building, ProductionCategory::Defense]
-        .into_iter()
-        .filter_map(|category| {
-            let factory = production.factories().view(owner_id, category)?;
-            let type_id = factory.complete_object()?.type_id;
-            let type_str = interner.resolve(type_id);
-            let obj = rules.object(type_str)?;
-            Some(ReadyBuildingView {
-                type_id,
-                display_name: obj.name.clone().unwrap_or_else(|| type_str.to_string()),
-                queue_category: category,
-            })
-        })
-        .collect()
+    let mut out = Vec::new();
+    let mut push_ready = |category: ProductionCategory, type_id: InternedId| {
+        if out
+            .iter()
+            .any(|v: &ReadyBuildingView| v.queue_category == category && v.type_id == type_id)
+        {
+            return;
+        }
+        let type_str = interner.resolve(type_id);
+        let Some(obj) = rules.object(type_str) else {
+            return;
+        };
+        out.push(ReadyBuildingView {
+            type_id,
+            display_name: obj.name.clone().unwrap_or_else(|| type_str.to_string()),
+            queue_category: category,
+        });
+    };
+    for category in [ProductionCategory::Building, ProductionCategory::Defense] {
+        if let Some(type_id) = production
+            .factories()
+            .view(owner_id, category)
+            .and_then(|f| f.complete_object().map(|o| o.type_id))
+        {
+            push_ready(category, type_id);
+        }
+        for (_, factory) in production
+            .factories()
+            .player_building_factories(owner_id, category)
+        {
+            if let Some(object) = factory.view().complete_object() {
+                push_ready(category, object.type_id);
+            }
+        }
+    }
+    out
 }
