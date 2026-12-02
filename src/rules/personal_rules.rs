@@ -139,11 +139,14 @@ impl PersonalRules {
         if self.terrain_deformation {
             options.push_str(&terrain_deformation(root));
         }
-        if self.building_production_queue {
-            options.push_str("[General]\nBuildingProductionQueue=yes\n");
-        }
-        if self.per_factory_queues {
-            options.push_str("[General]\nPerFactoryQueues=yes\n");
+        if self.building_production_queue || self.per_factory_queues {
+            options.push_str("[General]\n");
+            if self.building_production_queue {
+                options.push_str("BuildingProductionQueue=yes\n");
+            }
+            if self.per_factory_queues {
+                options.push_str("PerFactoryQueues=yes\n");
+            }
         }
         let mut root = root.clone();
         root.merge_source_sections(&IniFile::from_str(&options), true);
@@ -375,6 +378,37 @@ mod tests {
         };
         assert_eq!(scenario(false), (false, 5, false));
         assert_eq!(scenario(true), (true, 5, true));
+    }
+
+    #[test]
+    fn building_production_queue_and_per_factory_queues_both_apply_together() {
+        // Regression for Mental Omega / YR profiles with both BuildingProductionQueue=yes
+        // and PerFactoryQueues=yes: PersonalRules::scenario_root must emit a single
+        // `[General]` section so `IniFile::merge_source_sections` never skips the second key.
+        let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        let mut personal = PersonalRules::default();
+        personal.set_building_production_queue(true);
+        personal.set_per_factory_queues(true);
+        owner.use_personal_rules(personal);
+        let mode_override = IniFile::from_str("[General]\nMaximumQueuedObjects=10\n");
+        let (rules, _, _, _) = owner
+            .load_scenario(
+                NativeScenarioRulesPrefix::NonCampaign(Some(&mode_override)),
+                &IniFile::empty(),
+            )
+            .unwrap()
+            .into_parts();
+        assert!(
+            rules.general.building_production_queue,
+            "BuildingProductionQueue=yes must survive combined PersonalRules merge + GameMode layer"
+        );
+        assert!(
+            rules.general.per_factory_queues,
+            "PerFactoryQueues=yes must survive when BuildingProductionQueue=yes and GameMode layer are both active"
+        );
+        assert_eq!(rules.general.maximum_queued_objects, 10);
     }
 
     #[test]

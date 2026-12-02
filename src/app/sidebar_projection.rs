@@ -826,7 +826,7 @@ impl SidebarModel {
                         idle += 1;
                     }
                 }
-                busy[tab_idx] = total > 0 && idle == 0;
+                busy[tab_idx] = !rules.general.building_production_queue && total > 0 && idle == 0;
             }
         } else if let Some((house, strips)) = &self.cameos
             && *house == owner

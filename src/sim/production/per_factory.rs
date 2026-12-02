@@ -295,17 +295,35 @@ pub fn enqueue_at_factory<'k>(
 
     // Load-balance across candidates: pick the factory with minimum remaining
     // build work (idle factories have load 0 and are always chosen first).
+    // For Aircraft factories, also prefer airfields with remaining free dock
+    // pads over already-saturated airfields so jets spread cleanly across pads.
     let max_queued = rules.general.maximum_queued_objects;
     let chosen = candidates
         .iter()
         .copied()
         .filter_map(|bid| {
             let holder = FactoryHolder::PlayerBuilding(bid, category);
-            holder_load(sim, holder, max_queued, is_building, building_queue)
-                .map(|load| (load, bid))
+            let load = holder_load(sim, holder, max_queued, is_building, building_queue)?;
+            let pad_saturated = if category == ProductionCategory::Aircraft {
+                let free_pads = sim.substrate.entities.get(bid).map_or(0, |e| {
+                    let contacts = &e.seldom.radio_contacts;
+                    (0..contacts.capacity())
+                        .filter(|&i| contacts.slot(i).is_none())
+                        .count()
+                });
+                let assigned = sim
+                    .production
+                    .factories()
+                    .factory(holder)
+                    .map_or(0, |f| usize::from(f.object().is_some()) + f.queue().len());
+                assigned >= free_pads
+            } else {
+                false
+            };
+            Some((pad_saturated, load, bid))
         })
-        .min_by_key(|&(load, bid)| (load, bid))
-        .map(|(_, bid)| bid);
+        .min_by_key(|&(pad_saturated, load, bid)| (pad_saturated, load, bid))
+        .map(|(_, _, bid)| bid);
     let Some(building_id) = chosen else {
         // When all candidate factories are busy/paused (e.g. multiple ConYards
         // holding paused copies of this building), clicking the cameo resumes
@@ -675,7 +693,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
         })
         .collect();
 
-    for (holder, building_id, owner_id, _category, product_type_id, entity_id) in ready {
+    for (holder, building_id, owner_id, category, product_type_id, entity_id) in ready {
         let building_ok = sim.substrate.entities.get(building_id).is_some_and(|e| {
             e.category() == EntityCategory::Structure
                 && e.owner() == owner_id
@@ -687,7 +705,8 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             abandon_production(sim, rules, holder, owner_id, effects);
             continue;
         }
-        let exit = exit_produced_object(
+        let mut delivery_building_id = building_id;
+        let mut exit = exit_produced_object(
             sim,
             rules,
             building_id,
@@ -696,9 +715,60 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             overlay_registry,
             effects,
         );
+        // If an airfield's dock pads filled up while an aircraft was building,
+        // fall back to another eligible online airfield with a free pad.
+        if exit != BuildingExit::Placed
+            && category == ProductionCategory::Aircraft
+            && let Some(obj) = sim
+                .interner
+                .object_type_in_category(product_type_id, category.object_category(), rules)
+        {
+            let alts = eligible_factory_buildings(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                rules,
+                owner_id,
+                obj,
+                true,
+            );
+            for alt_id in alts {
+                if alt_id == building_id {
+                    continue;
+                }
+                let has_pad = sim
+                    .substrate
+                    .entities
+                    .get(alt_id)
+                    .is_some_and(|e| e.seldom.radio_contacts.has_free_or(entity_id));
+                if !has_pad {
+                    continue;
+                }
+                let alt_exit = exit_produced_object(
+                    sim,
+                    rules,
+                    alt_id,
+                    entity_id,
+                    (0, 0),
+                    overlay_registry,
+                    effects,
+                );
+                if alt_exit == BuildingExit::Placed {
+                    exit = alt_exit;
+                    delivery_building_id = alt_id;
+                    break;
+                }
+            }
+        }
         if exit == BuildingExit::Placed {
             if owner_is_human(&sim.session, &sim.houses, owner_id)
-                && let Some(factory_entity) = sim.substrate.entities.get(building_id)
+                && let Some(factory_entity) = sim.substrate.entities.get(delivery_building_id)
             {
                 let coords = crate::sim::movement::ground_pose::object_get_coords(
                     factory_entity,
@@ -726,7 +796,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 owner_id,
                 built,
             );
-            sim.raise_module_birth(rules, effects, entity_id, Some(building_id));
+            sim.raise_module_birth(rules, effects, entity_id, Some(delivery_building_id));
             promote_or_remove_holder(sim, rules, owner_id, holder, effects);
         }
     }
