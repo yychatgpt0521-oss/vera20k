@@ -748,6 +748,185 @@ pub(super) fn synthesize(
     Some(out)
 }
 
+/// Synthesize a 6-tab-compatible `side1.shp` (`SidebarPart::Middle`) frame so
+/// the sculpted tab top rim directly above `tab00..03.shp` (and the socket
+/// background behind the tabs) displays 6 clean divisions matching
+/// [`six_tab_spans`] instead of the original 4-tab vertical divider notches.
+///
+/// Preserves the Repair/Sell buttons above the dark horizontal trough verbatim
+/// by scanning upward from `tab_y` per column only across bright rim pixels.
+pub(super) fn synthesize_middle_for_six_tabs(
+    theme: SidebarTheme,
+    side1: &RenderedChromeEntry,
+    tab_x: u32,
+    tab_y: u32,
+    bay_w: u32,
+    pitch: u32,
+    native_tab0: &[Option<RenderedChromeEntry>],
+) -> Option<RenderedChromeEntry> {
+    let w = side1.width;
+    let h = side1.height;
+    if w == 0 || h == 0 || tab_x >= w || tab_y >= h || bay_w < 12 {
+        return None;
+    }
+    let bay_end = (tab_x + bay_w).min(w);
+    let actual_bay_w = bay_end.saturating_sub(tab_x);
+    if actual_bay_w < 12 {
+        return None;
+    }
+
+    let mut rgba = side1.rgba.clone();
+    let luma_at = |buf: &[u8], x: u32, y: u32| -> u32 {
+        let off = ((y * w + x) * 4) as usize;
+        if buf[off + 3] < 128 {
+            return 0;
+        }
+        (u32::from(buf[off]) * 30 + u32::from(buf[off + 1]) * 59 + u32::from(buf[off + 2]) * 11)
+            / 100
+    };
+
+    // Detect the top edge of the tab bezel directly above `tab_y` at each x
+    // column inside the tab bay, stopping at the dark horizontal trough below
+    // Repair/Sell so those buttons and their center seam are untouched.
+    let min_scan_y = tab_y.saturating_sub(11);
+    let mut cap_top = vec![tab_y; actual_bay_w as usize];
+    for dx in 0..actual_bay_w {
+        let x = tab_x + dx;
+        let mut top = tab_y;
+        let mut y = tab_y;
+        while y > min_scan_y {
+            let next_y = y - 1;
+            if luma_at(&rgba, x, next_y) >= 42 {
+                top = next_y;
+                y = next_y;
+            } else {
+                break;
+            }
+        }
+        cap_top[dx as usize] = top;
+    }
+
+    // Old 4-tab seam columns are dark notches (often sitting 1–2px left of
+    // `seam_idx * pitch` on Soviet/Yuri/MO chrome), so pull their `cap_top` up
+    // to match their bright immediate flanks before healing horizontally.
+    let heal_half: u32 = 4;
+    for seam_idx in 1..=3u32 {
+        let sx = seam_idx * pitch;
+        if sx >= actual_bay_w {
+            continue;
+        }
+        let lx = sx.saturating_sub(heal_half + 2);
+        let rx = (sx + heal_half + 1).min(actual_bay_w.saturating_sub(1));
+        let flank_top = cap_top[lx as usize].min(cap_top[rx as usize]);
+        let start = sx.saturating_sub(heal_half + 1);
+        let end = (sx + heal_half).min(actual_bay_w.saturating_sub(1));
+        for dx in start..=end {
+            cap_top[dx as usize] = cap_top[dx as usize].min(flank_top);
+        }
+    }
+
+    // Pass 1: Heal the 3 old 4-tab vertical divider notches across the tab top
+    // rim and behind the tab sockets.
+    for seam_idx in 1..=3u32 {
+        let sx = tab_x + seam_idx * pitch;
+        if sx >= bay_end {
+            continue;
+        }
+        let lx = sx.saturating_sub(heal_half + 1).max(tab_x);
+        let rx = (sx + heal_half).min(bay_end.saturating_sub(1));
+        if rx <= lx + 1 {
+            continue;
+        }
+        let seam_dx = (sx - tab_x) as usize;
+        let y_from = cap_top[seam_dx].saturating_sub(1).max(min_scan_y);
+        for y in y_from..h {
+            // Only heal pixels above `tab_y` when at least one flank is on the
+            // bright tab rim (never smear across the dark Repair/Sell trough).
+            if y < tab_y && luma_at(&rgba, lx, y) < 42 && luma_at(&rgba, rx, y) < 42 {
+                continue;
+            }
+            let lo = ((y * w + lx) * 4) as usize;
+            let ro = ((y * w + rx) * 4) as usize;
+            let pl = [rgba[lo], rgba[lo + 1], rgba[lo + 2], rgba[lo + 3]];
+            let pr = [rgba[ro], rgba[ro + 1], rgba[ro + 2], rgba[ro + 3]];
+            if pl[3] < 64 && pr[3] < 64 {
+                continue;
+            }
+            let span = (rx - lx) as f32;
+            for x in (lx + 1)..rx {
+                let t = (x - lx) as f32 / span;
+                let off = ((y * w + x) * 4) as usize;
+                for c in 0..4 {
+                    let v = f32::from(pl[c]) * (1.0 - t) + f32::from(pr[c]) * t;
+                    rgba[off + c] = clamp_u8(v);
+                }
+            }
+        }
+    }
+
+    // Pass 2: Draw the 5 crisp new 6-tab vertical divider bevels aligned to
+    // `six_tab_spans(actual_bay_w)` from the top tab rim down into the bay.
+    let style = derive_style(
+        theme,
+        native_tab0.first().and_then(Option::as_ref),
+        native_tab0.get(1).and_then(Option::as_ref),
+        native_tab0.get(2).and_then(Option::as_ref),
+    );
+    let spans = six_tab_spans(actual_bay_w);
+    for span in spans.iter().take(5) {
+        let div_dx = span.0 + span.1;
+        if div_dx == 0 || div_dx >= actual_bay_w {
+            continue;
+        }
+        let div_x = tab_x + div_dx;
+        let y_from = cap_top[div_dx as usize].min(cap_top[(div_dx - 1) as usize]);
+        for y in y_from..h {
+            // Stay strictly on bright metallic rim / tab pixels — never paint
+            // bright flank highlights into the dark horizontal trough.
+            if y < tab_y + 4
+                && luma_at(&rgba, div_x - 1, y) < 35
+                && luma_at(&rgba, div_x, y) < 35
+            {
+                continue;
+            }
+            // Dark 1px groove on the left side of the boundary (matches slice_bay).
+            let groove_off = ((y * w + (div_x - 1)) * 4) as usize;
+            if rgba[groove_off + 3] >= 128 {
+                rgba[groove_off] = style.groove[0];
+                rgba[groove_off + 1] = style.groove[1];
+                rgba[groove_off + 2] = style.groove[2];
+                rgba[groove_off + 3] = 255;
+            }
+            // Bright left-flank highlight on the next tab's first pixel.
+            let right_off = ((y * w + div_x) * 4) as usize;
+            if rgba[right_off + 3] >= 128 {
+                for c in 0..3 {
+                    rgba[right_off + c] =
+                        (i16::from(rgba[right_off + c]) + style.flank_add[c]).clamp(0, 255) as u8;
+                }
+            }
+            // Subtle right-flank highlight on the previous tab's inner edge.
+            if div_x >= tab_x + 2 {
+                let left_flank_off = ((y * w + (div_x - 2)) * 4) as usize;
+                if rgba[left_flank_off + 3] >= 128 {
+                    for c in 0..3 {
+                        rgba[left_flank_off + c] = (i16::from(rgba[left_flank_off + c])
+                            + style.flank_add[c] / 2)
+                            .clamp(0, 255) as u8;
+                    }
+                }
+            }
+        }
+    }
+
+    Some(RenderedChromeEntry {
+        indices: side1.indices.clone(),
+        rgba,
+        width: w,
+        height: h,
+    })
+}
+
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
@@ -795,6 +974,86 @@ mod tests {
             // Idle (frame 0) and Active (frame 1) must differ from blank (frame 2) on Naval Anchor tab.
             assert_ne!(synth[5][0].rgba, synth[5][2].rgba);
             assert_ne!(synth[5][1].rgba, synth[5][0].rgba);
+        }
+    }
+
+    #[test]
+    fn synthesize_middle_heals_four_tab_top_notches_and_draws_six_tab_dividers() {
+        let w = 168u32;
+        let h = 69u32;
+        let tab_x = 20u32;
+        let tab_y = 39u32;
+        let pitch = 32u32;
+        let bay_w = 128u32;
+
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        let set_px = |buf: &mut [u8], x: u32, y: u32, c: [u8; 4]| {
+            let off = ((y * w + x) * 4) as usize;
+            buf[off..off + 4].copy_from_slice(&c);
+        };
+        for y in 0..h {
+            for x in 0..w {
+                let c = if y < 31 {
+                    // Repair/Sell area above trough, with a center vertical seam at X=84.
+                    if x == 84 { [12, 12, 12, 255] } else { [150, 150, 150, 255] }
+                } else if y < 34 {
+                    // Dark horizontal trough separating Repair/Sell from tabs.
+                    [16, 16, 16, 255]
+                } else {
+                    // Bright metallic tab cap + tab sockets (Y=34..69).
+                    [160, 165, 170, 255]
+                };
+                set_px(&mut rgba, x, y, c);
+            }
+        }
+        // Stamp the 3 old 4-tab dark vertical divider notches across Y=34..69.
+        for seam in 1..=3u32 {
+            let sx = tab_x + seam * pitch;
+            for y in 34..h {
+                set_px(&mut rgba, sx, y, [10, 10, 10, 255]);
+            }
+        }
+        let side1 = RenderedChromeEntry {
+            indices: vec![0u8; (w * h) as usize],
+            rgba,
+            width: w,
+            height: h,
+        };
+        let patched = synthesize_middle_for_six_tabs(
+            SidebarTheme::Soviet,
+            &side1,
+            tab_x,
+            tab_y,
+            bay_w,
+            pitch,
+            &[],
+        )
+        .expect("side1 should synthesize for 6-tab mode");
+
+        // 1. Repair/Sell center seam above the dark trough must remain untouched.
+        assert_eq!(pixel_at(&patched, 84, 20), [12, 12, 12, 255]);
+
+        // 2. Old 4-tab divider notch at tab_x + 32 (= 52) on the upper rim (Y=36)
+        //    must be healed back to bright metal (not dark groove).
+        let healed = pixel_at(&patched, tab_x + pitch, 36);
+        assert!(
+            healed[0] > 100 && healed[1] > 100,
+            "old 4-tab seam at x={} must be healed, got {:?}",
+            tab_x + pitch,
+            healed
+        );
+
+        // 3. All 5 new 6-tab dividers must draw crisp dark grooves on the upper rim (Y=36).
+        let spans = six_tab_spans(bay_w);
+        for span in spans.iter().take(5) {
+            let div_x = tab_x + span.0 + span.1 - 1;
+            let groove = pixel_at(&patched, div_x, 36);
+            assert!(
+                groove[0] < 50 && groove[1] < 50 && groove[2] < 50,
+                "new 6-tab groove expected at x={}, got {:?}",
+                div_x,
+                groove
+            );
         }
     }
 }

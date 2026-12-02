@@ -49,7 +49,7 @@ pub use self::per_factory::{
 };
 pub(crate) use self::per_factory::{
     cleanup_building as cleanup_player_building_factories, deliver_completed_per_factory_mobiles,
-    suspend_at_factory,
+    publish_completed_per_factory_buildings, suspend_at_factory,
 };
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub(crate) use self::production_placement::place_production_with_overlays;

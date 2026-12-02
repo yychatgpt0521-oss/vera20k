@@ -289,10 +289,16 @@ pub(crate) fn build_instances(
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
+    // Screen-fixed UI drawn with `ui_camera_bind_group()` must add back the
+    // rounded world camera position that `batch_shader.wgsl` subtracts.
+    let camera = [
+        match_state.input.camera_x.round(),
+        match_state.input.camera_y.round(),
+    ];
     let hud = &mut match_state.match_presentation.per_factory_bar.hud;
     hud.begin();
     if layout.visible {
-        draw_layout(hud, &renderer.bit_font, &layout, theme, cursor);
+        draw_layout(hud, &renderer.bit_font, &layout, theme, cursor, camera);
     }
     hud.finish(&renderer.bit_font);
     (
@@ -307,7 +313,14 @@ const DEPTH_BAR: f32 = 0.00034;
 const DEPTH_BORDER: f32 = 0.00033;
 const DEPTH_TEXT: f32 = 0.00031;
 
-fn draw_box(hud: &mut TextHud, rect: Rect, color: [f32; 3], alpha: f32, depth: f32) {
+fn draw_box(
+    hud: &mut TextHud,
+    rect: Rect,
+    camera: [f32; 2],
+    color: [f32; 3],
+    alpha: f32,
+    depth: f32,
+) {
     let rgba = vera20k_gui::Rgba(
         (color[0].clamp(0.0, 1.0) * 255.0).round() as u8,
         (color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -316,7 +329,7 @@ fn draw_box(hud: &mut TextHud, rect: Rect, color: [f32; 3], alpha: f32, depth: f
     );
     hud.fill_tinted(
         covering(rect.x, rect.y, rect.w, rect.h),
-        [rect.x, rect.y],
+        [rect.x + camera[0], rect.y + camera[1]],
         [rect.w, rect.h],
         rgba,
         depth,
@@ -324,7 +337,14 @@ fn draw_box(hud: &mut TextHud, rect: Rect, color: [f32; 3], alpha: f32, depth: f
     );
 }
 
-fn draw_border(hud: &mut TextHud, rect: Rect, color: [f32; 3], thickness: f32, depth: f32) {
+fn draw_border(
+    hud: &mut TextHud,
+    rect: Rect,
+    camera: [f32; 2],
+    color: [f32; 3],
+    thickness: f32,
+    depth: f32,
+) {
     let edges = [
         Rect { x: rect.x, y: rect.y, w: rect.w, h: thickness },
         Rect { x: rect.x, y: rect.y + rect.h - thickness, w: rect.w, h: thickness },
@@ -332,11 +352,18 @@ fn draw_border(hud: &mut TextHud, rect: Rect, color: [f32; 3], thickness: f32, d
         Rect { x: rect.x + rect.w - thickness, y: rect.y, w: thickness, h: rect.h },
     ];
     for edge in edges {
-        draw_box(hud, edge, color, 1.0, depth);
+        draw_box(hud, edge, camera, color, 1.0, depth);
     }
 }
 
-fn draw_centered_text(hud: &mut TextHud, font: &BitFont, rect: Rect, text: &str, color: [f32; 3]) {
+fn draw_centered_text(
+    hud: &mut TextHud,
+    font: &BitFont,
+    rect: Rect,
+    camera: [f32; 2],
+    text: &str,
+    color: [f32; 3],
+) {
     let max_w = (rect.w - 4.0).max(8.0) as u32;
     let fit = font.fit_line(text, max_w);
     let tw = font.fitted(fit, |f| f.text_width(text)) as f32;
@@ -346,14 +373,22 @@ fn draw_centered_text(hud: &mut TextHud, font: &BitFont, rect: Rect, text: &str,
     hud.fitted_text(
         covering(rect.x, rect.y, rect.w, rect.h),
         text,
-        [tx, ty],
+        [tx + camera[0], ty + camera[1]],
         color,
         DEPTH_TEXT,
         fit,
     );
 }
 
-fn draw_left_text(hud: &mut TextHud, font: &BitFont, rect: Rect, pad_x: f32, text: &str, color: [f32; 3]) {
+fn draw_left_text(
+    hud: &mut TextHud,
+    font: &BitFont,
+    rect: Rect,
+    camera: [f32; 2],
+    pad_x: f32,
+    text: &str,
+    color: [f32; 3],
+) {
     let max_w = (rect.w - pad_x * 2.0).max(8.0) as u32;
     let fit = font.fit_line(text, max_w);
     let th = font.cell_height();
@@ -362,7 +397,7 @@ fn draw_left_text(hud: &mut TextHud, font: &BitFont, rect: Rect, pad_x: f32, tex
     hud.fitted_text(
         covering(rect.x, rect.y, rect.w, rect.h),
         text,
-        [tx, ty],
+        [tx + camera[0], ty + camera[1]],
         color,
         DEPTH_TEXT,
         fit,
@@ -379,12 +414,13 @@ fn draw_layout(
     layout: &PerFactoryBarLayout,
     theme: SidebarTheme,
     cursor: (f32, f32),
+    camera: [f32; 2],
 ) {
     let pal = palette_for_theme(theme);
 
     // ① Compact Type-Grouped Bar background & border.
-    draw_box(hud, layout.bar_rect, pal.bg, pal.bg_alpha, DEPTH_PANEL);
-    draw_border(hud, layout.bar_rect, pal.border, 1.0, DEPTH_BORDER);
+    draw_box(hud, layout.bar_rect, camera, pal.bg, pal.bg_alpha, DEPTH_PANEL);
+    draw_border(hud, layout.bar_rect, camera, pal.border, 1.0, DEPTH_BORDER);
 
     // ALL / Scoped chip
     let all_hovered = layout.all_chip_rect.contains(cursor.0, cursor.1);
@@ -393,7 +429,7 @@ fn draw_layout(
     } else {
         pal.chip_idle
     };
-    draw_box(hud, layout.all_chip_rect, all_bg, 0.96, DEPTH_CHIP);
+    draw_box(hud, layout.all_chip_rect, camera, all_bg, 0.96, DEPTH_CHIP);
     let all_border = if layout.battlefield_scoped_count > 0 && layout.all_active {
         pal.scoped_border
     } else if layout.all_active || all_hovered {
@@ -401,7 +437,7 @@ fn draw_layout(
     } else {
         pal.border
     };
-    draw_border(hud, layout.all_chip_rect, all_border, 1.0, DEPTH_BORDER);
+    draw_border(hud, layout.all_chip_rect, camera, all_border, 1.0, DEPTH_BORDER);
     let all_label = if layout.battlefield_scoped_count > 0 && layout.all_active {
         format!(
             "{} {}",
@@ -420,6 +456,7 @@ fn draw_layout(
         hud,
         font,
         layout.all_chip_rect,
+        camera,
         &all_label,
         if layout.all_active { pal.accent } else { pal.text_main },
     );
@@ -432,7 +469,7 @@ fn draw_layout(
         } else {
             pal.chip_idle
         };
-        draw_box(hud, chip.rect, bg, 0.96, DEPTH_CHIP);
+        draw_box(hud, chip.rect, camera, bg, 0.96, DEPTH_CHIP);
         let border = if chip.ready_count > 0 {
             pal.ready_fill
         } else if chip.active || hovered {
@@ -440,12 +477,13 @@ fn draw_layout(
         } else {
             pal.border
         };
-        draw_border(hud, chip.rect, border, 1.0, DEPTH_BORDER);
+        draw_border(hud, chip.rect, camera, border, 1.0, DEPTH_BORDER);
         let label = format!("{} x{}", chip.short_name, chip.total_count);
         draw_centered_text(
             hud,
             font,
             chip.rect,
+            camera,
             &label,
             if chip.active { pal.accent } else { pal.text_main },
         );
@@ -456,6 +494,7 @@ fn draw_layout(
     draw_box(
         hud,
         layout.details_toggle_rect,
+        camera,
         if layout.drawer_open { pal.chip_active } else { pal.chip_idle },
         0.96,
         DEPTH_CHIP,
@@ -463,6 +502,7 @@ fn draw_layout(
     draw_border(
         hud,
         layout.details_toggle_rect,
+        camera,
         if layout.drawer_open || toggle_hovered { pal.accent } else { pal.border },
         1.0,
         DEPTH_BORDER,
@@ -476,6 +516,7 @@ fn draw_layout(
         hud,
         font,
         layout.details_toggle_rect,
+        camera,
         &toggle_label,
         if layout.drawer_open { pal.accent } else { pal.text_main },
     );
@@ -484,8 +525,8 @@ fn draw_layout(
     if !layout.drawer_open {
         return;
     }
-    draw_box(hud, layout.drawer_rect, pal.bg, 0.94, DEPTH_PANEL);
-    draw_border(hud, layout.drawer_rect, pal.border, 1.0, DEPTH_BORDER);
+    draw_box(hud, layout.drawer_rect, camera, pal.bg, 0.94, DEPTH_PANEL);
+    draw_border(hud, layout.drawer_rect, camera, pal.border, 1.0, DEPTH_BORDER);
 
     // Filter pills (`All` / `Busy` / `Idle`)
     for pill in &layout.filter_pills {
@@ -493,6 +534,7 @@ fn draw_layout(
         draw_box(
             hud,
             pill.rect,
+            camera,
             if pill.active { pal.chip_active } else { pal.chip_idle },
             0.96,
             DEPTH_CHIP,
@@ -500,6 +542,7 @@ fn draw_layout(
         draw_border(
             hud,
             pill.rect,
+            camera,
             if pill.active || hovered { pal.accent } else { pal.border },
             1.0,
             DEPTH_BORDER,
@@ -514,6 +557,7 @@ fn draw_layout(
             hud,
             font,
             pill.rect,
+            camera,
             &label,
             if pill.active { pal.accent } else { pal.text_dim },
         );
@@ -531,7 +575,7 @@ fn draw_layout(
         } else {
             pal.row_bg
         };
-        draw_box(hud, row.rect, bg, 0.95, DEPTH_CHIP);
+        draw_box(hud, row.rect, camera, bg, 0.95, DEPTH_CHIP);
         let border = if row.focused {
             pal.accent
         } else if row.is_ready {
@@ -543,7 +587,7 @@ fn draw_layout(
         } else {
             [pal.border[0] * 0.55, pal.border[1] * 0.55, pal.border[2] * 0.55]
         };
-        draw_border(hud, row.rect, border, 1.0, DEPTH_BORDER);
+        draw_border(hud, row.rect, camera, border, 1.0, DEPTH_BORDER);
 
         // Progress bar across bottom 4px of row
         if row.progress > 0.0 || row.is_ready {
@@ -564,6 +608,7 @@ fn draw_layout(
                     w: ((row.rect.w - 2.0) * frac).max(2.0),
                     h: bar_h,
                 },
+                camera,
                 fill_color,
                 0.95,
                 DEPTH_BAR,
@@ -592,6 +637,7 @@ fn draw_layout(
             hud,
             font,
             top_rect,
+            camera,
             4.0,
             &title,
             if row.focused { pal.accent } else { pal.text_main },
@@ -626,7 +672,7 @@ fn draw_layout(
         } else {
             pal.text_dim
         };
-        draw_left_text(hud, font, bot_rect, 4.0, &status, status_color);
+        draw_left_text(hud, font, bot_rect, camera, 4.0, &status, status_color);
     }
 
     // Subtle scroll indicator bar on right edge of drawer when scrollable
@@ -650,6 +696,7 @@ fn draw_layout(
                 w: 2.0,
                 h: thumb_h,
             },
+            camera,
             pal.accent,
             0.85,
             DEPTH_BORDER,
@@ -742,6 +789,13 @@ pub(crate) fn handle_pointer(
     }
 
     let _ = preferred_command_owner(&state.match_state.sim_runtime);
+    refresh_layout(
+        &state.platform,
+        &state.renderer,
+        &state.frontend,
+        &mut state.match_state,
+        &state.persistence,
+    );
     true
 }
 

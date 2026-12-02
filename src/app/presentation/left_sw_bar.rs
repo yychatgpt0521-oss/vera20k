@@ -84,6 +84,7 @@ pub(crate) struct LeftSwBarHuds {
     gclock: PictureHud,
     chrome: TextHud,
     labels: TextHud,
+    badges: TextHud,
 }
 
 #[derive(Default)]
@@ -94,6 +95,8 @@ pub(crate) struct LeftSwBarInstances {
     pub(crate) gclock: Vec<SpriteInstance>,
     pub(crate) overlay: Vec<SpriteInstance>,
     pub(crate) text: Vec<SpriteInstance>,
+    pub(crate) badge_fill: Vec<SpriteInstance>,
+    pub(crate) badge_text: Vec<SpriteInstance>,
 }
 
 /// Whether the experimental Left Support Powers bar is live for this frame.
@@ -359,7 +362,14 @@ const DEPTH_CLOCK: f32 = 0.00040;
 const DEPTH_BADGE: f32 = 0.00038;
 const DEPTH_BADGE_TEXT: f32 = 0.00037;
 
-fn draw_box(hud: &mut TextHud, rect: Rect, color: [f32; 3], alpha: f32, depth: f32) {
+fn draw_box(
+    hud: &mut TextHud,
+    rect: Rect,
+    camera: [f32; 2],
+    color: [f32; 3],
+    alpha: f32,
+    depth: f32,
+) {
     let rgba = vera20k_gui::Rgba(
         (color[0].clamp(0.0, 1.0) * 255.0).round() as u8,
         (color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -368,7 +378,7 @@ fn draw_box(hud: &mut TextHud, rect: Rect, color: [f32; 3], alpha: f32, depth: f
     );
     hud.fill_tinted(
         covering(rect.x, rect.y, rect.w, rect.h),
-        [rect.x, rect.y],
+        [rect.x + camera[0], rect.y + camera[1]],
         [rect.w, rect.h],
         rgba,
         depth,
@@ -376,7 +386,14 @@ fn draw_box(hud: &mut TextHud, rect: Rect, color: [f32; 3], alpha: f32, depth: f
     );
 }
 
-fn draw_border(hud: &mut TextHud, rect: Rect, color: [f32; 3], thickness: f32, depth: f32) {
+fn draw_border(
+    hud: &mut TextHud,
+    rect: Rect,
+    camera: [f32; 2],
+    color: [f32; 3],
+    thickness: f32,
+    depth: f32,
+) {
     let edges = [
         Rect { x: rect.x, y: rect.y, w: rect.w, h: thickness },
         Rect { x: rect.x, y: rect.y + rect.h - thickness, w: rect.w, h: thickness },
@@ -384,7 +401,7 @@ fn draw_border(hud: &mut TextHud, rect: Rect, color: [f32; 3], thickness: f32, d
         Rect { x: rect.x + rect.w - thickness, y: rect.y, w: thickness, h: rect.h },
     ];
     for edge in edges {
-        draw_box(hud, edge, color, 1.0, depth);
+        draw_box(hud, edge, camera, color, 1.0, depth);
     }
 }
 
@@ -392,6 +409,7 @@ fn draw_centered_text(
     hud: &mut TextHud,
     font: &BitFont,
     rect: Rect,
+    camera: [f32; 2],
     text: &str,
     color: [f32; 3],
     depth: f32,
@@ -402,7 +420,14 @@ fn draw_centered_text(
     let th = font.cell_height();
     let tx = (rect.x + ((rect.w - tw) * 0.5).max(1.0)).floor();
     let ty = (rect.y + ((rect.h - th) * 0.5).max(0.0)).floor();
-    hud.fitted_text(covering(rect.x, rect.y, rect.w, rect.h), text, [tx, ty], color, depth, fit);
+    hud.fitted_text(
+        covering(rect.x, rect.y, rect.w, rect.h),
+        text,
+        [tx + camera[0], ty + camera[1]],
+        color,
+        depth,
+        fit,
+    );
 }
 
 fn picture(hud: &mut PictureHud, instance: SpriteInstance) {
@@ -425,6 +450,12 @@ pub(crate) fn build_instances(
     let entries = match_state.match_presentation.left_sw_bar.entries.clone();
     let theme = match_state.match_presentation.sidebar_layout_spec.theme;
     let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
+    // Screen-fixed UI drawn with `ui_camera_bind_group()` must add back the
+    // rounded world camera position that `batch_shader.wgsl` subtracts.
+    let camera = [
+        match_state.input.camera_x.round(),
+        match_state.input.camera_y.round(),
+    ];
     let status_texts = match_state.match_presentation.status_texts.clone();
     let ares_texts = match_state.match_presentation.ares_status_texts.clone();
     let labels = CameoStatusLabels {
@@ -440,6 +471,7 @@ pub(crate) fn build_instances(
     huds.gclock.begin();
     huds.chrome.begin();
     huds.labels.begin();
+    huds.badges.begin();
 
     if active && layout.visible {
         let pal = palette_for_theme(theme);
@@ -448,7 +480,14 @@ pub(crate) fn build_instances(
 
         if !layout.expanded {
             // Collapsed edge pill: `支援/超武 N · 就緒 M >>`
-            draw_box(&mut huds.chrome, layout.toggle_rect, pal.pill_bg, 0.92, DEPTH_PANEL);
+            draw_box(
+                &mut huds.chrome,
+                layout.toggle_rect,
+                camera,
+                pal.pill_bg,
+                0.92,
+                DEPTH_PANEL,
+            );
             let pill_border = if layout.ready_count > 0 {
                 pal.ready_glow
             } else if toggle_hovered {
@@ -456,7 +495,14 @@ pub(crate) fn build_instances(
             } else {
                 pal.border
             };
-            draw_border(&mut huds.chrome, layout.toggle_rect, pill_border, 1.0, DEPTH_BADGE);
+            draw_border(
+                &mut huds.chrome,
+                layout.toggle_rect,
+                camera,
+                pill_border,
+                1.0,
+                DEPTH_BADGE,
+            );
             let label = if layout.ready_count > 0 {
                 format!(
                     "{} {} · {} {} >>",
@@ -476,17 +522,39 @@ pub(crate) fn build_instances(
                 &mut huds.chrome,
                 font,
                 layout.toggle_rect,
+                camera,
                 &label,
                 if layout.ready_count > 0 { pal.ready_glow } else { pal.text_main },
                 DEPTH_BADGE_TEXT,
             );
         } else {
             // Expanded faction chrome panel + zone headers + divider + collapse tab.
-            draw_box(&mut huds.chrome, layout.panel_rect, pal.panel_bg, 0.90, DEPTH_PANEL);
-            draw_border(&mut huds.chrome, layout.panel_rect, pal.border, 1.0, DEPTH_BADGE);
+            draw_box(
+                &mut huds.chrome,
+                layout.panel_rect,
+                camera,
+                pal.panel_bg,
+                0.90,
+                DEPTH_PANEL,
+            );
+            draw_border(
+                &mut huds.chrome,
+                layout.panel_rect,
+                camera,
+                pal.border,
+                1.0,
+                DEPTH_BADGE,
+            );
 
             for header in &layout.zone_headers {
-                draw_box(&mut huds.chrome, header.rect, pal.header_bg, 0.94, DEPTH_PANEL);
+                draw_box(
+                    &mut huds.chrome,
+                    header.rect,
+                    camera,
+                    pal.header_bg,
+                    0.94,
+                    DEPTH_PANEL,
+                );
                 let title = match header.category {
                     LeftSwCategory::TacticalSupport => format!(
                         "{} ({})",
@@ -503,6 +571,7 @@ pub(crate) fn build_instances(
                     &mut huds.chrome,
                     font,
                     header.rect,
+                    camera,
                     &title,
                     pal.text_header,
                     DEPTH_BADGE_TEXT,
@@ -510,14 +579,22 @@ pub(crate) fn build_instances(
             }
 
             if let Some(div) = layout.divider_rect {
-                draw_box(&mut huds.chrome, div, pal.divider, 0.85, DEPTH_BADGE);
+                draw_box(&mut huds.chrome, div, camera, pal.divider, 0.85, DEPTH_BADGE);
             }
 
             // Collapse tab (`<<`) attached flush to the right side of the panel.
-            draw_box(&mut huds.chrome, layout.toggle_rect, pal.pill_bg, 0.92, DEPTH_PANEL);
+            draw_box(
+                &mut huds.chrome,
+                layout.toggle_rect,
+                camera,
+                pal.pill_bg,
+                0.92,
+                DEPTH_PANEL,
+            );
             draw_border(
                 &mut huds.chrome,
                 layout.toggle_rect,
+                camera,
                 if toggle_hovered { pal.accent } else { pal.border },
                 1.0,
                 DEPTH_BADGE,
@@ -526,6 +603,7 @@ pub(crate) fn build_instances(
                 &mut huds.chrome,
                 font,
                 layout.toggle_rect,
+                camera,
                 "<<",
                 if toggle_hovered { pal.accent } else { pal.text_main },
                 DEPTH_BADGE_TEXT,
@@ -544,7 +622,7 @@ pub(crate) fn build_instances(
                 let hovered = slot.contains(cursor.0, cursor.1);
 
                 // Slot frame backdrop (visible even if a cameo lacks custom art)
-                draw_box(&mut huds.chrome, slot, pal.badge_bg, 0.85, DEPTH_PANEL);
+                draw_box(&mut huds.chrome, slot, camera, pal.badge_bg, 0.85, DEPTH_PANEL);
 
                 if let Some(cameo) = atlas.and_then(|a| a.superweapon(&entry.type_id))
                     && let Some(placed) = place_canvas_crop_in_slot(
@@ -552,7 +630,7 @@ pub(crate) fn build_instances(
                         cameo.canvas_size,
                         cameo.crop_origin,
                         cameo.pixel_size,
-                        [0.0, 0.0],
+                        camera,
                     )
                 {
                     let mut instance = SpriteInstance {
@@ -578,7 +656,7 @@ pub(crate) fn build_instances(
                         gclock_frames,
                         entry.view.display.stage,
                         slot,
-                        [0.0, 0.0],
+                        camera,
                     )
                 {
                     clock.depth = DEPTH_CLOCK;
@@ -599,10 +677,11 @@ pub(crate) fn build_instances(
                     let text_w = font.fitted(fit, |f| f.text_width(text)) as f32;
                     let strip_w = (text_w + READY_PAD_X * 2.0).min(slot.w);
                     let strip_h = (font.cell_height() + READY_PAD_Y * 2.0).min(slot.h);
-                    let strip = [slot.x + (slot.w - strip_w) * 0.5, slot.y];
+                    let strip_x = slot.x + (slot.w - strip_w) * 0.5;
+                    let strip_y = slot.y;
                     huds.labels.fill(
-                        covering(strip[0], strip[1], strip_w, strip_h),
-                        strip,
+                        covering(strip_x, strip_y, strip_w, strip_h),
+                        [strip_x + camera[0], strip_y + camera[1]],
                         [strip_w, strip_h],
                         rgb([255; 3]),
                         DEPTH_STRIP,
@@ -612,7 +691,7 @@ pub(crate) fn build_instances(
                     huds.labels.fitted_text(
                         covering(text_x, text_y, text_w, font.cell_height()),
                         text,
-                        [text_x, text_y],
+                        [text_x + camera[0], text_y + camera[1]],
                         ready_tint,
                         DEPTH_TEXT,
                         fit,
@@ -630,11 +709,19 @@ pub(crate) fn build_instances(
                         w: badge_w,
                         h: badge_h,
                     };
-                    draw_box(&mut huds.chrome, badge_rect, pal.badge_bg, 0.88, DEPTH_BADGE);
+                    draw_box(
+                        &mut huds.badges,
+                        badge_rect,
+                        camera,
+                        pal.badge_bg,
+                        0.88,
+                        DEPTH_BADGE,
+                    );
                     draw_centered_text(
-                        &mut huds.chrome,
+                        &mut huds.badges,
                         font,
                         badge_rect,
+                        camera,
                         &tag,
                         if entry.view.is_ready { pal.ready_glow } else { pal.text_main },
                         DEPTH_BADGE_TEXT,
@@ -643,9 +730,9 @@ pub(crate) fn build_instances(
 
                 // Highlight border: Ready glow / Hover accent / subtle frame
                 if hovered {
-                    draw_border(&mut huds.chrome, slot, pal.accent, 1.5, DEPTH_BADGE);
+                    draw_border(&mut huds.badges, slot, camera, pal.accent, 1.5, DEPTH_BADGE);
                 } else if entry.view.is_ready {
-                    draw_border(&mut huds.chrome, slot, pal.ready_glow, 1.0, DEPTH_BADGE);
+                    draw_border(&mut huds.badges, slot, camera, pal.ready_glow, 1.0, DEPTH_BADGE);
                 }
             }
         }
@@ -653,6 +740,7 @@ pub(crate) fn build_instances(
 
     huds.chrome.finish(&renderer.bit_font);
     huds.labels.finish(&renderer.bit_font);
+    huds.badges.finish(&renderer.bit_font);
     let result = LeftSwBarInstances {
         chrome_fill: huds.chrome.boxes().copied().collect(),
         chrome_text: huds.chrome.glyphs().copied().collect(),
@@ -660,6 +748,8 @@ pub(crate) fn build_instances(
         gclock: huds.gclock.finish().to_vec(),
         overlay: huds.labels.boxes().copied().collect(),
         text: huds.labels.glyphs().copied().collect(),
+        badge_fill: huds.badges.boxes().copied().collect(),
+        badge_text: huds.badges.glyphs().copied().collect(),
     };
     match_state.match_presentation.left_sw_bar.huds = huds;
     result
@@ -694,6 +784,16 @@ pub(crate) fn handle_pointer(
             if button == MouseButton::Left {
                 state.match_state.match_presentation.left_sw_bar.expanded =
                     !state.match_state.match_presentation.left_sw_bar.expanded;
+                crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    &state.process_assets,
+                    &mut state.audio,
+                    &state.persistence,
+                );
             }
             true
         }
@@ -867,5 +967,28 @@ mod tests {
         assert!(expanded_views[2].is_ready);
         assert!(!expanded_views[3].is_ready);
         assert!(!expanded_views[4].is_ready);
+    }
+
+    #[test]
+    fn screen_fixed_boxes_compensate_for_scrolled_ui_camera() {
+        let font = crate::render::bit_font::tests::make_test_font(&[(u16::from(b'S'), 6)], 4);
+        let mut hud = TextHud::default();
+        let rect = Rect {
+            x: 4.0,
+            y: 360.0,
+            w: 120.0,
+            h: 180.0,
+        };
+        let camera = [1420.0, 985.0];
+        hud.begin();
+        draw_box(&mut hud, rect, camera, [0.1, 0.2, 0.3], 0.9, DEPTH_PANEL);
+        draw_centered_text(&mut hud, &font, rect, camera, "S", [1.0, 1.0, 1.0], DEPTH_TEXT);
+        hud.finish(&font);
+        let first = hud.boxes().next().expect("panel quad");
+        assert_eq!(first.position, [rect.x + camera[0], rect.y + camera[1]]);
+        assert_eq!(first.size, [rect.w, rect.h]);
+        let glyph = hud.glyphs().next().expect("centered text glyph");
+        assert!(glyph.position[0] >= rect.x + camera[0]);
+        assert!(glyph.position[1] >= rect.y + camera[1]);
     }
 }

@@ -385,11 +385,40 @@ pub(crate) fn place_production_with_overlays<'k>(
     let Some(owner_id) = sim.interner.key_id(owner) else {
         return Err(CommandRefusal::Other);
     };
+    let requested_type_id = match request {
+        ProductionPlacement::Building { type_id, .. } => sim.interner.key_id(type_id),
+        ProductionPlacement::Selected { selection, .. } => selection
+            .object_type(rules)
+            .and_then(|obj| sim.interner.get(&obj.id)),
+        ProductionPlacement::Mobile { .. } => None,
+    };
     let Some(complete) = sim
         .production
         .factories()
         .view(owner_id, category)
         .and_then(|factory| factory.complete_object())
+        .or_else(|| {
+            // In `[General] PerFactoryQueues=yes` mode, completed player
+            // buildings live on `FactoryHolder::PlayerBuilding(building_id, category)`.
+            // Prefer the requested building type when multiple Construction Yards
+            // hold different ready structures simultaneously.
+            let mut first_complete = None;
+            for (_, factory) in sim
+                .production
+                .factories()
+                .player_building_factories(owner_id, category)
+            {
+                if let Some(obj) = factory.view().complete_object() {
+                    if requested_type_id.is_some_and(|tid| obj.type_id == tid) {
+                        return Some(obj);
+                    }
+                    if first_complete.is_none() {
+                        first_complete = Some(obj);
+                    }
+                }
+            }
+            first_complete
+        })
     else {
         return Err(CommandRefusal::NotReady);
     };

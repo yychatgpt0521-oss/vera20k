@@ -1028,13 +1028,33 @@ impl SidebarModel {
         {
             return None;
         }
-        let slot = match tab {
-            SidebarTab::Building => 0,
-            SidebarTab::Defense => 1,
+        let (slot, category) = match tab {
+            SidebarTab::Building => (0, ProductionCategory::Building),
+            SidebarTab::Defense => (1, ProductionCategory::Defense),
             _ => return None,
         };
-        let held = self.ready_buildings[slot]?;
-        Some((sim.entities().get(held)?.type_ref(), held))
+        if let Some(held) = self.ready_buildings[slot]
+            && let Some(entity) = sim.entities().get(held)
+            && entity.lifecycle.in_limbo()
+        {
+            return Some((entity.type_ref(), held));
+        }
+        // In PerFactoryQueues mode, multiple Construction Yards may hold ready
+        // structures in the same category; fall back to the next ready building
+        // once the first one has been placed.
+        for (_, factory) in sim
+            .production()
+            .factories()
+            .player_building_factories(owner, category)
+        {
+            if let Some(obj) = factory.view().complete_object()
+                && let Some(held) = obj.entity_id
+                && let Some(entity) = sim.entities().get(held)
+            {
+                return Some((entity.type_ref(), held));
+            }
+        }
+        None
     }
 
     /// StripAI6A8D07..6A8D7A polls every retained Building/Defense entry,
@@ -1232,6 +1252,15 @@ impl SidebarModel {
             .flatten()
             .any(|entry| *entry == id)
         {
+            return;
+        }
+        if rules.general.per_factory_queues {
+            // Live `FactoryHolder::PlayerBuilding` state drives cameo clocks
+            // and readiness directly in PerFactoryQueues mode, so avoid leaving
+            // stale `FactoryHolder::House`-bound prediction requests on strips.
+            if let Some((_, strips)) = self.cameos.as_mut() {
+                strips.clear_request(id);
+            }
             return;
         }
         let frame = sim.session().binary_frame() as i32;

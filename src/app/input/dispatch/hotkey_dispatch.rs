@@ -10,10 +10,10 @@ use super::selection_navigation;
 use super::{
     GroupPress, GroupPressAction, TYPE_SELECT_TAP_ACTION_LINE_POLICY, TYPE_SELECT_TAP_VOICE_POLICY,
     WheelAction, apply_selection_action_line_policy, apply_selection_mutation,
-    apply_sidebar_action, handle_control_group_command, push_local_eva,
-    queue_control_group_assignment, queue_deploy_undeploy_for_selected, queue_guard_for_selected,
-    queue_scatter_for_selected, queue_selection_snapshot_command, queue_stop_for_selected,
-    selected_stable_ids_in_order, sidebar_scroll_command,
+    apply_sidebar_action, handle_control_group_command, is_alt_held, is_ctrl_held, is_shift_held,
+    push_local_eva, queue_control_group_assignment, queue_deploy_undeploy_for_selected,
+    queue_guard_for_selected, queue_scatter_for_selected, queue_selection_snapshot_command,
+    queue_stop_for_selected, selected_stable_ids_in_order, sidebar_scroll_command,
 };
 use crate::app::AppState;
 use crate::app::PlatformState;
@@ -68,6 +68,17 @@ pub(crate) fn handle_type_select_key_edge(
     repeat: bool,
 ) -> bool {
     if crate::app::input::campaign_input::is_locked(match_state) {
+        return false;
+    }
+    // Experimental 6-tab mode binds unmodified `T` to Aircraft tab (and `Y` to
+    // Naval tab), matching `Q/W/E/R/T/Y`. Do not let TypeSelect steal bare `T`
+    // while 6-tab mode is active (Shift+T and stock 4-tab mode stay untouched).
+    if persistence.options_profile.effective_six_tabs()
+        && physical_code == winit::keyboard::KeyCode::KeyT
+        && !is_shift_held(&match_state.input)
+        && !is_ctrl_held(&match_state.input)
+        && !is_alt_held(&match_state.input)
+    {
         return false;
     }
     let is_type_select = resolution == HotkeyResolution::Command(HotkeyCommand::TypeSelect);
@@ -217,6 +228,45 @@ fn handle_hotkey_pressed_inner(
     {
         return;
     }
+    // Experimental 6-tab mode: bare `T` switches to Aircraft (tab 4) and bare
+    // `Y` switches to Naval (tab 5), completing the Q/W/E/R/T/Y row.
+    if state.persistence.options_profile.effective_six_tabs()
+        && !is_shift_held(&state.match_state.input)
+        && !is_ctrl_held(&state.match_state.input)
+        && !is_alt_held(&state.match_state.input)
+        && matches!(
+            physical_code,
+            winit::keyboard::KeyCode::KeyT | winit::keyboard::KeyCode::KeyY
+        )
+    {
+        let tab_idx = if physical_code == winit::keyboard::KeyCode::KeyT {
+            4
+        } else {
+            5
+        };
+        select_sidebar_tab_command(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            &state.persistence,
+            tab_idx,
+        );
+        crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            &state.process_assets,
+            &mut state.audio,
+            &state.persistence,
+        );
+        return;
+    }
     match resolution {
         HotkeyResolution::Command(command) => dispatch_retail_hotkey(
             &mut state.platform,
@@ -294,35 +344,37 @@ fn select_sidebar_tab_command(
     if crate::app::input::campaign_input::is_locked(match_state) {
         return;
     }
-    let Some(mut tab) = match_state
-        .match_presentation
-        .sidebar_projection
-        .model
-        .selectable_tab(index)
-    else {
-        return;
-    };
-    if index == 3
-        && persistence.options_profile.effective_six_tabs()
-        && let Some(view) = crate::app::presentation::sidebar_render::current_sidebar_view(
+    let tab = if persistence.options_profile.effective_six_tabs() && matches!(index, 3..=5) {
+        let Some(view) = crate::app::presentation::sidebar_render::current_sidebar_view(
             &match_state.match_presentation,
-        )
-        && view.tabs.len() == 6
-    {
-        let unit_tabs = [SidebarTab::Vehicle, SidebarTab::Aircraft, SidebarTab::Naval];
-        let enabled = |t: SidebarTab| view.tabs.get(t.tab_index()).is_some_and(|b| !b.disabled);
-        let current = match_state.match_presentation.active_sidebar_tab;
-        if let Some(pos) = unit_tabs.iter().position(|&t| t == current) {
-            if let Some(next) = (1..=3)
-                .map(|step| unit_tabs[(pos + step) % 3])
-                .find(|&t| enabled(t))
-            {
-                tab = next;
-            }
-        } else if let Some(first) = unit_tabs.into_iter().find(|&t| enabled(t)) {
-            tab = first;
+        ) else {
+            return;
+        };
+        let target = match index {
+            3 => SidebarTab::Vehicle,
+            4 => SidebarTab::Aircraft,
+            5 => SidebarTab::Naval,
+            _ => return,
+        };
+        if !view
+            .tabs
+            .get(target.tab_index())
+            .is_some_and(|button| !button.disabled)
+        {
+            return;
         }
-    }
+        target
+    } else {
+        let Some(tab) = match_state
+            .match_presentation
+            .sidebar_projection
+            .model
+            .selectable_tab(index)
+        else {
+            return;
+        };
+        tab
+    };
     match_state.match_presentation.active_sidebar_tab = tab;
     if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {
         place_ready_building_for_tab(

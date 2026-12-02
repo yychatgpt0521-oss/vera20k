@@ -73,7 +73,17 @@ pub(crate) fn build_sidebar_chrome_instances(
         let spec = presentation.sidebar_layout_spec;
         draw_sidebar_chrome_with_six_tabs(
             &mut frame,
-            &|part: SidebarPart, key: ArtKey, index: usize| atlas.art(part, key, index),
+            &|part: SidebarPart, key: ArtKey, index: usize| {
+                if spec.six_tabs
+                    && part == SidebarPart::Middle
+                    && key == ArtKey::Art
+                    && index == 0
+                {
+                    atlas.six_tabs_middle().or_else(|| atlas.art(part, key, index))
+                } else {
+                    atlas.art(part, key, index)
+                }
+            },
             &|tab_index: usize, frame_index: usize| atlas.six_tab_art(tab_index, frame_index),
             spec,
             view,

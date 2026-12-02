@@ -210,6 +210,16 @@ pub fn enqueue_at_factory<'k>(
     let is_building = obj.category == ObjectCategory::Building;
     let building_queue = rules.general.building_production_queue;
 
+    if sim.session.current_house() == Some(owner_id) {
+        sim.lifecycle_outputs.emit(
+            crate::sim::world::LifecycleOutput::ProductionBeginAttempted {
+                owner: owner_id,
+                category,
+                naval: obj.naval,
+            },
+        );
+    }
+
     let eligible = eligible_factory_buildings(
         &sim.substrate.entities,
         &sim.interner,
@@ -297,6 +307,35 @@ pub fn enqueue_at_factory<'k>(
         .min_by_key(|&(load, bid)| (load, bid))
         .map(|(_, bid)| bid);
     let Some(building_id) = chosen else {
+        // When all candidate factories are busy/paused (e.g. multiple ConYards
+        // holding paused copies of this building), clicking the cameo resumes
+        // the first paused copy of `type_interned` instead of refusing.
+        for &bid in &candidates {
+            let holder = FactoryHolder::PlayerBuilding(bid, category);
+            if let Some(factory) = sim.production.factories().factory(holder)
+                && factory.suspended()
+                && factory.progress() < PRODUCTION_STEPS
+                && let Some(held) = factory.object()
+                && held.type_id == type_interned
+            {
+                let time_to_build = held_time_to_build_with_speed(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    &sim.power_states,
+                    sim.production.live_rules(),
+                    rules,
+                    held,
+                    true,
+                );
+                let frame = sim.session.binary_frame();
+                let money = crate::sim::credit_income::available_money(&sim.houses, owner_id);
+                sim.production
+                    .edit_factories()
+                    .resume(holder, time_to_build, frame, false, money);
+                return Ok(());
+            }
+        }
         sim.sound_events
             .emit(SimSoundEvent::ProductionRefused { owner: owner_id });
         return Err(CommandRefusal::QueueFull);
@@ -535,6 +574,72 @@ pub(super) fn promote_or_remove_holder(
     }
 }
 
+/// Publish completion notifications (`EVA_ConstructionComplete` + ready-tab
+/// building reference) once per completed structure held in an independent
+/// `FactoryHolder::PlayerBuilding` queue.
+pub(crate) fn publish_completed_per_factory_buildings(sim: &mut Simulation, rules: &RuleSet) {
+    if !rules.general.per_factory_queues {
+        return;
+    }
+    let ready: Vec<(FactoryHolder, InternedId, ProductionCategory, InternedId, Option<u64>)> = sim
+        .production
+        .factories()
+        .holders_insertion_ordered()
+        .filter_map(|(holder, f)| {
+            let FactoryHolder::PlayerBuilding(_, category) = holder else {
+                return None;
+            };
+            if !matches!(
+                category,
+                ProductionCategory::Building | ProductionCategory::Defense
+            ) {
+                return None;
+            }
+            if f.progress() < PRODUCTION_STEPS {
+                return None;
+            }
+            let obj = f.object()?;
+            if obj.completion_accounted {
+                return None;
+            }
+            Some((holder, f.owner(), category, obj.type_id, obj.entity_id))
+        })
+        .collect();
+
+    for (holder, owner_id, category, type_id, entity_id) in ready {
+        if !sim
+            .production
+            .edit_factories()
+            .account_completed_holder_once(holder)
+        {
+            continue;
+        }
+        if sim
+            .interner
+            .object_type_in_category(type_id, category.object_category(), rules)
+            .is_some_and(|obj| obj.category == ObjectCategory::Building)
+        {
+            sim.sound_events.emit(SimSoundEvent::BuildingComplete {
+                owner: owner_id,
+                type_id,
+            });
+        }
+        if let Some(stable_id) = entity_id
+            && sim.substrate.entities.get(stable_id).is_some_and(|e| {
+                e.category() == EntityCategory::Structure
+            })
+        {
+            sim.lifecycle_outputs.emit(
+                crate::sim::world::LifecycleOutput::ProductionBuildingReady {
+                    owner: owner_id,
+                    category,
+                    stable_id,
+                },
+            );
+        }
+    }
+}
+
 /// Deliver every completed mobile unit from `FactoryHolder::PlayerBuilding`
 /// directly through its own factory building's exit, then promote that
 /// building's next queued unit. Called deterministically after `step_factories`.
@@ -668,11 +773,12 @@ mod tests {
         [Sides]\nGDI=Americans\n\
         [BuildingTypes]\n0=GACNST\n1=GAWEAP\n2=GAPOWR\n3=GAPILL\n\
         [VehicleTypes]\n0=MTNK\n\
-        [GACNST]\nName=ConYard\nOwner=Americans\nFactory=BuildingType\nCost=3000\nStrength=1000\nTechLevel=1\nAdjacent=8\n\
+        [GACNST]\nName=ConYard\nOwner=Americans\nFactory=BuildingType\nBaseNormal=yes\nCost=3000\nStrength=1000\nTechLevel=1\nAdjacent=8\n\
         [GAWEAP]\nName=WarFactory\nOwner=Americans\nFactory=UnitType\nWeaponsFactory=yes\nCost=2000\nStrength=1000\nTechLevel=1\nPrerequisite=GACNST\n\
-        [GAPOWR]\nName=PowerPlant\nOwner=Americans\nBuildCat=Power\nCost=800\nStrength=750\nTechLevel=1\nPrerequisite=GACNST\nPower=200\n\
-        [GAPILL]\nName=Pillbox\nOwner=Americans\nBuildCat=Combat\nCost=500\nStrength=400\nTechLevel=1\nPrerequisite=GACNST\n\
-        [MTNK]\nName=Grizzly\nOwner=Americans\nCost=700\nStrength=300\nTechLevel=1\nPrerequisite=GAWEAP\nSpeed=6\n";
+        [GAPOWR]\nName=PowerPlant\nOwner=Americans\nBuildCat=Power\nCost=800\nStrength=750\nTechLevel=1\nPrerequisite=GACNST\nAdjacent=8\nPower=200\n\
+        [GAPILL]\nName=Pillbox\nOwner=Americans\nBuildCat=Combat\nCost=500\nStrength=400\nTechLevel=1\nPrerequisite=GACNST\nAdjacent=8\n\
+        [MTNK]\nName=Grizzly\nOwner=Americans\nCost=700\nStrength=300\nTechLevel=1\nPrerequisite=GAWEAP\nSpeed=6\n\
+        [Clear]\nBuildable=yes\n";
 
     fn setup_sim(per_factory: bool) -> (Simulation, RuleSet, InternedId) {
         let mut text = PER_FACTORY_RULES.to_owned();
@@ -932,5 +1038,93 @@ mod tests {
                 .any(|&(x, y)| x.abs_diff(24) <= 6 && y.abs_diff(24) <= 6),
             "expected one tank near east factory (24,24), got {live_tanks:?}"
         );
+    }
+
+    #[test]
+    fn per_factory_buildings_complete_announce_and_place_via_place_record() {
+        let (mut sim, rules, owner) = setup_sim(true);
+        let cy1 = place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
+        let cy2 = place_building(&mut sim, &rules, 2, "GACNST", (14, 6));
+        let mut effects = FrameEffects::default();
+
+        // Queue one Power Plant on each of the two Construction Yards.
+        enqueue_at_factory(&mut sim, &rules, owner, "GAPOWR", Some(cy1), &[], &mut effects)
+            .expect("cy1 power plant");
+        enqueue_at_factory(&mut sim, &rules, owner, "GAPOWR", Some(cy2), &[], &mut effects)
+            .expect("cy2 power plant");
+
+        // Advance full master frames until both buildings finish constructing.
+        for _ in 0..800 {
+            let mut step_effects = FrameEffects::default();
+            let _ = sim.advance_master_frame(
+                &[],
+                &rules,
+                None,
+                16,
+                crate::sim::world::TickLane::Ordinary,
+                false,
+                &mut step_effects,
+            );
+        }
+
+        let ready_before = super::super::ready_buildings_for_owner(
+            &sim.interner,
+            &sim.production,
+            &rules,
+            "Americans",
+        );
+        assert!(
+            !ready_before.is_empty(),
+            "ready_buildings_for_owner must report completed per-factory buildings"
+        );
+
+        let powr_id = sim.intern("GAPOWR");
+        let powr_obj = rules.object("GAPOWR").expect("GAPOWR rule");
+        let sel = super::super::ProductionSelection::for_type(&rules, powr_obj)
+            .expect("selection for GAPOWR");
+
+        // Place building #1 via the exact `PlaceRecord` -> `place_production_with_overlays` path!
+        let mut place_effects = FrameEffects::default();
+        super::super::place_production_with_overlays(
+            &mut sim,
+            &rules,
+            owner,
+            super::super::ProductionPlacement::Selected {
+                selection: sel,
+                cell: (6, 12),
+            },
+            None,
+            &mut place_effects,
+        )
+        .expect("first per-factory building must place cleanly");
+
+        // Place building #2 from the second Construction Yard cleanly too!
+        super::super::place_production_with_overlays(
+            &mut sim,
+            &rules,
+            owner,
+            super::super::ProductionPlacement::Selected {
+                selection: sel,
+                cell: (14, 12),
+            },
+            None,
+            &mut place_effects,
+        )
+        .expect("second per-factory building must place cleanly");
+
+        let live_power_plants = sim
+            .substrate
+            .entities
+            .ids_of_categories(|c| c == EntityCategory::Structure)
+            .into_iter()
+            .filter_map(|id| sim.substrate.entities.get(id))
+            .filter(|e| {
+                e.type_ref() == powr_id
+                    && e.owner() == owner
+                    && !e.lifecycle.in_limbo()
+                    && e.lifecycle.object_alive()
+            })
+            .count();
+        assert_eq!(live_power_plants, 2, "both placed power plants must exist live on map");
     }
 }

@@ -1802,11 +1802,11 @@ impl FactoryEdit<'_> {
         owner: InternedId,
         category: ProductionCategory,
     ) -> bool {
-        let Some(factory) = self
-            .registry
-            .factories
-            .get_mut(&FactoryHolder::House(owner, category))
-        else {
+        self.account_completed_holder_once(FactoryHolder::House(owner, category))
+    }
+
+    pub(super) fn account_completed_holder_once(&mut self, holder: FactoryHolder) -> bool {
+        let Some(factory) = self.registry.factories.get_mut(&holder) else {
             return false;
         };
         if factory.progress < PRODUCTION_STEPS {

@@ -882,6 +882,7 @@ impl Simulation {
                     &mut self.houses,
                 );
                 if rules.general.per_factory_queues {
+                    production::publish_completed_per_factory_buildings(self, rules);
                     production::deliver_completed_per_factory_mobiles(
                         self,
                         rules,
