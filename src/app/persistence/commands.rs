@@ -392,7 +392,7 @@ fn prepare_save<'a>(
 ///
 /// [`SavedSidebarOrder::active_tab`]: crate::sim::snapshot::SavedSidebarOrder::active_tab
 pub(crate) fn saved_active_tab(tab: crate::ui::sidebar::SidebarTab) -> u8 {
-    tab.tab_index() as u8
+    tab.strip_index() as u8
 }
 
 impl PreparedSave<'_> {

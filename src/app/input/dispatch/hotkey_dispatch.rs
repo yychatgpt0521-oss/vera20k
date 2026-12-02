@@ -294,7 +294,7 @@ fn select_sidebar_tab_command(
     if crate::app::input::campaign_input::is_locked(match_state) {
         return;
     }
-    let Some(tab) = match_state
+    let Some(mut tab) = match_state
         .match_presentation
         .sidebar_projection
         .model
@@ -302,6 +302,27 @@ fn select_sidebar_tab_command(
     else {
         return;
     };
+    if index == 3
+        && persistence.options_profile.effective_six_tabs()
+        && let Some(view) = crate::app::presentation::sidebar_render::current_sidebar_view(
+            &match_state.match_presentation,
+        )
+        && view.tabs.len() == 6
+    {
+        let unit_tabs = [SidebarTab::Vehicle, SidebarTab::Aircraft, SidebarTab::Naval];
+        let enabled = |t: SidebarTab| view.tabs.get(t.tab_index()).is_some_and(|b| !b.disabled);
+        let current = match_state.match_presentation.active_sidebar_tab;
+        if let Some(pos) = unit_tabs.iter().position(|&t| t == current) {
+            if let Some(next) = (1..=3)
+                .map(|step| unit_tabs[(pos + step) % 3])
+                .find(|&t| enabled(t))
+            {
+                tab = next;
+            }
+        } else if let Some(first) = unit_tabs.into_iter().find(|&t| enabled(t)) {
+            tab = first;
+        }
+    }
     match_state.match_presentation.active_sidebar_tab = tab;
     if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {
         place_ready_building_for_tab(
