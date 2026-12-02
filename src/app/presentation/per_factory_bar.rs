@@ -38,12 +38,17 @@ pub(crate) struct PerFactoryBarState {
     pub(crate) ui: PerFactoryUiState,
     pub(crate) layout: PerFactoryBarLayout,
     pub(crate) hud: TextHud,
+    /// Last non-lent factory snapshot retained across frames when the frame
+    /// cache is momentarily empty so the ①＋② UI never flickers.
+    cached_slots: Vec<PlayerFactorySlotView>,
 }
 
 impl PerFactoryBarState {
+    #[allow(dead_code, reason = "used on scenario reset")]
     pub(crate) fn reset(&mut self) {
         self.ui.reset();
         self.layout = PerFactoryBarLayout::default();
+        self.cached_slots.clear();
     }
 }
 
@@ -126,6 +131,12 @@ pub(crate) fn is_enabled(frontend: &FrontendState, match_state: &MatchState) -> 
 }
 
 /// Live owned factory slots for the local player (empty when disabled or no sim).
+///
+/// Reads from the frame's captured [`SidebarSimInputs::factory_slots`] first so
+/// it remains 100% populated even while [`SimHost`] has lent the live world to
+/// the background simulation thread (when `presentation()` holds an entity-less
+/// copy). Falls back to the live `runtime()` (never the entity-less copy) or
+/// the retained `cached_slots` when no frame snapshot is present yet.
 pub(crate) fn local_factory_slots(
     frontend: &FrontendState,
     match_state: &MatchState,
@@ -133,33 +144,55 @@ pub(crate) fn local_factory_slots(
     if !is_enabled(frontend, match_state) {
         return Vec::new();
     }
-    let Some(owner) = preferred_local_owner_name(match_state) else {
-        return Vec::new();
-    };
-    let (Some(sim), Some(rules)) = (
-        match_state
-            .sim_runtime
-            .presentation()
-            .map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
-    ) else {
-        return Vec::new();
-    };
-    production::player_factory_slots_for_owner(sim, rules, &owner)
+    if let Some(slots) = match_state
+        .sim_runtime
+        .frame()
+        .and_then(|frame| frame.scene.ui.sidebar())
+        .map(|sidebar| sidebar.factory_slots.clone())
+    {
+        return slots;
+    }
+    if !match_state.sim_runtime.is_lent()
+        && let (Some(owner), Some(rt), Some(rules)) = (
+            preferred_local_owner_name(match_state),
+            match_state.sim_runtime.runtime(),
+            crate::app::state::active_rules(frontend, match_state),
+        )
+    {
+        return production::player_factory_slots_for_owner(&rt.simulation, rules, &owner);
+    }
+    match_state
+        .match_presentation
+        .per_factory_bar
+        .cached_slots
+        .clone()
 }
 
 fn current_selected_ids(frontend: &FrontendState, match_state: &MatchState) -> Vec<u64> {
-    let sim = match_state
-        .sim_runtime
-        .presentation()
-        .map(|rt| &rt.simulation);
-    let rules = crate::app::state::active_rules(frontend, match_state);
-    selected_stable_ids_in_order(
-        sim,
-        rules,
-        &match_state.input.selection_order,
-        match_state.input.selection_order_pending,
-    )
+    if !match_state.sim_runtime.is_lent()
+        && let Some(rt) = match_state.sim_runtime.runtime()
+    {
+        let rules = crate::app::state::active_rules(frontend, match_state);
+        return selected_stable_ids_in_order(
+            Some(&rt.simulation),
+            rules,
+            &match_state.input.selection_order,
+            match_state.input.selection_order_pending,
+        );
+    }
+    // While the live simulation is lent to the worker thread, filter the UI
+    // selection ledger against the captured PresentationFrame's live object
+    // records instead of the entity-less presentation copy.
+    if let Some(frame) = match_state.sim_runtime.frame() {
+        return match_state
+            .input
+            .selection_order
+            .iter()
+            .copied()
+            .filter(|&id| frame.object(id).is_some())
+            .collect();
+    }
+    match_state.input.selection_order.clone()
 }
 
 /// Resolve the active `(target_building, scope_buildings)` for a sidebar cameo
@@ -216,12 +249,23 @@ pub(crate) fn refresh_layout(
 ) {
     if !is_enabled(frontend, match_state) {
         match_state.match_presentation.per_factory_bar.layout = PerFactoryBarLayout::default();
+        match_state
+            .match_presentation
+            .per_factory_bar
+            .cached_slots
+            .clear();
         return;
     }
     let Some(view) = current_sidebar_view(&match_state.match_presentation) else {
         match_state.match_presentation.per_factory_bar.layout = PerFactoryBarLayout::default();
+        match_state
+            .match_presentation
+            .per_factory_bar
+            .cached_slots
+            .clear();
         return;
     };
+    match_state.sim_runtime.ensure_frame();
     let active_tab = match_state.match_presentation.active_sidebar_tab;
     let six_tabs = persistence.options_profile.effective_six_tabs();
     let frame = crate::app::state::sidebar_frame(
@@ -250,6 +294,7 @@ pub(crate) fn refresh_layout(
     );
 
     let slots = local_factory_slots(frontend, match_state);
+    match_state.match_presentation.per_factory_bar.cached_slots = slots.clone();
     let selected = current_selected_ids(frontend, match_state);
     let tab_slots = slots_for_tab(&slots, active_tab, six_tabs);
     match_state

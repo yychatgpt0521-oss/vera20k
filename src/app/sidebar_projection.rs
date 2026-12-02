@@ -166,6 +166,11 @@ pub(crate) struct SidebarSimInputs {
     pub(crate) power_produced: i32,
     pub(crate) power_drained: i32,
     pub(crate) sw_views: Vec<SuperWeaponView>,
+    /// Independent per-building factory slots for `[General] PerFactoryQueues=yes`,
+    /// captured from the live simulation before any background tick lends it so
+    /// the ①＋② per-factory UI and sidebar busy checks never read an entity-less
+    /// presentation copy.
+    pub(crate) factory_slots: Vec<crate::sim::production::PlayerFactorySlotView>,
     /// The observer strip's Houses while the local player is an observer
     /// ([`crate::app::presentation::observer_strip::observer_houses`]).
     pub(crate) observers: Option<Vec<crate::app::presentation::observer_strip::ObserverHouse>>,
@@ -181,6 +186,11 @@ impl SidebarSimInputs {
         use crate::sim::production;
         let (power_produced, power_drained) =
             production::power_balance_for_owner(sim, rules, owner);
+        let factory_slots = if rules.general.per_factory_queues {
+            production::player_factory_slots_for_owner(sim, rules, owner)
+        } else {
+            Vec::new()
+        };
         Self {
             build_options: production::build_options_for_types(sim, rules, owner, types.iter()),
             queue_items: production::queue_view_for_owner(sim, rules, owner),
@@ -198,6 +208,7 @@ impl SidebarSimInputs {
                 rules,
                 &sim.interner().get(owner).unwrap_or_default(),
             ),
+            factory_slots,
             observers: sim.interner().get(owner).and_then(|owner| {
                 crate::app::presentation::observer_strip::observer_houses(sim, owner)
             }),
@@ -812,8 +823,18 @@ impl SidebarModel {
         if rules.general.per_factory_queues {
             // In PerFactoryQueues mode, only strip-block a structure tab when
             // every Construction Yard of `owner` is busy in that category.
-            let owner_name = sim.interner().resolve(owner);
-            let slots = crate::sim::production::player_factory_slots_for_owner(sim, rules, owner_name);
+            // Prefer the frame's captured `factory_slots` because `sim` may be
+            // an entity-less presentation copy while the sim worker is ticking.
+            let fallback_slots;
+            let slots: &[crate::sim::production::PlayerFactorySlotView] =
+                if let Some(sidebar) = frame.scene.ui.sidebar() {
+                    sidebar.factory_slots.as_slice()
+                } else {
+                    let owner_name = sim.interner().resolve(owner);
+                    fallback_slots =
+                        crate::sim::production::player_factory_slots_for_owner(sim, rules, owner_name);
+                    &fallback_slots
+                };
             for (tab_idx, cat) in [
                 (0usize, ProductionCategory::Building),
                 (1usize, ProductionCategory::Defense),
