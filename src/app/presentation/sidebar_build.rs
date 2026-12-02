@@ -1365,6 +1365,7 @@ mod tests {
                 constraints_blocked: false,
                 ares_refusal: None,
                 ready_shots: 0,
+                building_shots: Vec::new(),
                 ares_show_cameo: true,
                 display,
             }];

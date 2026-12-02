@@ -1175,7 +1175,7 @@ pub(crate) fn run_window_command(
 /// A superweapon cameo press. Phobos's `FireTacticalSW` keys call
 /// `LaunchSuper` without the `GUIBuildSound` its button's `Action` plays, so
 /// they pass `gui_sound: false`.
-pub(super) fn press_super_weapon(
+pub(crate) fn press_super_weapon(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,

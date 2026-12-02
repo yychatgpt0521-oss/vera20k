@@ -488,20 +488,36 @@ fn refresh_projection(
     let (sim, rules) = (&runtime.simulation, &runtime.resources.rules);
     // Phobos adds a superweapon to the left sidebar first and skips its right
     // sidebar cameo (`SidebarClass_AddCameo` returns false once accepted).
-    #[cfg(feature = "phobos")]
-    let sw_plan = crate::app::presentation::sw_sidebar::plan(
+    // Experimental C&C 3-style Left Support Powers & Superweapons Sidebar
+    // (runtime-toggled via Experimental Options; takes precedence over Phobos
+    // sw_sidebar when active so superweapons never draw twice).
+    let left_sw_plan = crate::app::presentation::left_sw_bar::plan(
         platform,
         renderer,
         frontend,
         match_state,
         process_assets,
         persistence,
-        owner,
         &inputs.sw_views,
     );
     #[cfg(feature = "phobos")]
+    let sw_plan = if left_sw_plan.2.is_empty() {
+        crate::app::presentation::sw_sidebar::plan(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            persistence,
+            owner,
+            &inputs.sw_views,
+        )
+    } else {
+        (Default::default(), Vec::new())
+    };
     let right_sw_views: Vec<crate::sim::superweapon::SuperWeaponView> = {
-        let left: std::collections::HashSet<&str> = sw_plan
+        #[cfg(feature = "phobos")]
+        let phobos_left: std::collections::HashSet<&str> = sw_plan
             .1
             .iter()
             .map(|entry| entry.type_id.as_str())
@@ -509,12 +525,20 @@ fn refresh_projection(
         inputs
             .sw_views
             .iter()
-            .filter(|view| !left.contains(sim.interner().resolve(view.type_id)))
+            .filter(|view| {
+                let name = sim.interner().resolve(view.type_id);
+                if left_sw_plan.2.contains(name) {
+                    return false;
+                }
+                #[cfg(feature = "phobos")]
+                if phobos_left.contains(name) {
+                    return false;
+                }
+                true
+            })
             .cloned()
             .collect()
     };
-    #[cfg(not(feature = "phobos"))]
-    let right_sw_views = inputs.sw_views.clone();
     let cameos = match_state
         .match_presentation
         .sidebar_projection
@@ -706,6 +730,11 @@ fn refresh_projection(
             );
         }
         projection.replace_built_view(view, view_inputs);
+    }
+    {
+        let left_sw = &mut match_state.match_presentation.left_sw_bar;
+        left_sw.layout = left_sw_plan.0;
+        left_sw.entries = left_sw_plan.1;
     }
     #[cfg(feature = "phobos")]
     {

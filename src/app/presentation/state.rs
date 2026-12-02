@@ -240,6 +240,9 @@ pub(crate) struct MatchPresentationState {
         std::cell::RefCell<super::placement_preview::PlacementPreviewArt>,
     /// Experimental ①＋② Per-Factory Production Queue UI state, layout and HUD.
     pub(crate) per_factory_bar: super::per_factory_bar::PerFactoryBarState,
+    /// Experimental C&C 3-style unlimited multi-column Left Support Powers &
+    /// Superweapons Sidebar (1-building-1-slot, no merging, runtime-toggled).
+    pub(crate) left_sw_bar: super::left_sw_bar::LeftSwBarState,
     /// Phobos left superweapon sidebar: `uimd.ini` settings, toggle state,
     /// filtered order and computed geometry.
     #[cfg(feature = "phobos")]

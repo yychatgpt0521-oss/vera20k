@@ -84,7 +84,8 @@ pub(crate) use dev_tools::{
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
 pub(crate) use hotkey_dispatch::{dispatch_hud_hotkey, dispatch_hud_type_select};
-use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
+pub(crate) use hotkey_dispatch::press_super_weapon;
+use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu};
 pub(crate) use hotkey_dispatch::{
     dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
     place_ready_building_for_tab, run_window_command,
@@ -301,7 +302,9 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     if super::chat::skirmish_spawn_mouse(state, button, pressed) {
         return;
     }
-    if crate::app::presentation::per_factory_bar::handle_pointer(state, button, pressed) {
+    if crate::app::presentation::per_factory_bar::handle_pointer(state, button, pressed)
+        || crate::app::presentation::left_sw_bar::handle_pointer(state, button, pressed)
+    {
         crate::app::presentation::sidebar_render::refresh_sidebar_projection(
             &state.platform,
             &state.renderer,

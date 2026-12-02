@@ -1625,6 +1625,12 @@ fn upload_to_gpu(
     pool.upload_following("sidebar_text", &sidebar.text, text_camera);
     pool.upload("per_factory_fill", &sidebar.per_factory_fill);
     pool.upload("per_factory_text", &sidebar.per_factory_text);
+    pool.upload("left_sw_chrome_fill", &sidebar.left_sw_bar.chrome_fill);
+    pool.upload("left_sw_chrome_text", &sidebar.left_sw_bar.chrome_text);
+    pool.upload("left_sw_cameo", &sidebar.left_sw_bar.cameo);
+    pool.upload("left_sw_gclock", &sidebar.left_sw_bar.gclock);
+    pool.upload("left_sw_overlay", &sidebar.left_sw_bar.overlay);
+    pool.upload("left_sw_text", &sidebar.left_sw_bar.text);
     #[cfg(feature = "phobos")]
     {
         pool.upload("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome);
