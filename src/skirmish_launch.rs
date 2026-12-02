@@ -574,6 +574,9 @@ pub struct HostRules {
     /// from before it cannot read options that carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub building_production_queue: bool,
+    /// Experimental per-factory independent production queues. Left out while off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_factory_queues: bool,
     /// The host's `[VERA] WasmBudget=`, 0 while unset. Left out while unset.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub wasm_budget: u32,
@@ -594,6 +597,7 @@ impl HostRules {
         !self.terrain_deformation
             && self.superweapon_limit == 0
             && !self.building_production_queue
+            && !self.per_factory_queues
             && self.wasm_budget == 0
             && !self.automation_allowed
     }
@@ -605,6 +609,7 @@ impl HostRules {
             terrain_deformation: own.terrain_deformation(),
             superweapon_limit: own.superweapon_limit(),
             building_production_queue: own.building_production_queue(),
+            per_factory_queues: own.per_factory_queues(),
             wasm_budget: own.wasm_budget(),
             automation_allowed: own.automation_allowed(),
             retired_personal_rules: None,
@@ -621,6 +626,7 @@ impl HostRules {
         rules.set_terrain_deformation(self.terrain_deformation);
         rules.set_superweapon_limit(i32::from(self.superweapon_limit));
         rules.set_building_production_queue(self.building_production_queue);
+        rules.set_per_factory_queues(self.per_factory_queues);
         rules.set_wasm_budget(self.wasm_budget);
         rules.set_automation_allowed(self.automation_allowed);
         Ok(rules)

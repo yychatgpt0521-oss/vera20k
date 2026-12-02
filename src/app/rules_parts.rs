@@ -66,6 +66,9 @@ pub(crate) struct RulesSettings {
     /// without it has the parts it had before the switch was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) building_production_queue: bool,
+    /// Experimental per-factory independent queues. Left out while off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) per_factory_queues: bool,
     /// The per-frame Wasm module budget from VERA.INI (`[VERA] WasmBudget`,
     /// RFC 0001); 0 for the mod's own. Left out at 0, so a game without it
     /// has the parts it had before the setting was named here.
@@ -270,6 +273,7 @@ impl RulesParts {
                 terrain_deformation: false,
                 superweapon_limit: 0,
                 building_production_queue: false,
+                per_factory_queues: false,
                 wasm_budget: 0,
                 automation_allowed: false,
                 ares: "auto",
@@ -376,6 +380,7 @@ mod tests {
     fn every_personal_rules_switch_is_a_setting() {
         let mut all = settings();
         all.building_production_queue = true;
+        all.per_factory_queues = true;
         all.wasm_budget = 1;
         all.automation_allowed = true;
         let settings = serde_json::to_value(&all).unwrap();

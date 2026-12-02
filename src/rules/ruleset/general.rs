@@ -1303,6 +1303,10 @@ pub struct GeneralRules {
     /// option sets it through the scenario root (`PersonalRules`), and that
     /// must not switch the rest of Phobos on.
     pub building_production_queue: bool,
+    /// `[General] PerFactoryQueues=` (default false), VERA experimental switch:
+    /// each player factory building (Construction Yard, Barracks, War Factory,
+    /// Airbase, Naval Yard) maintains its own independent production queue.
+    pub per_factory_queues: bool,
     /// Phobos `[General] BuildingTypeSelectable=` (default false): type select
     /// admits every building, not only the `UndeploysInto=` ones the retail ID
     /// match admits (`0x00732C61..0x00732C83`). Phobos disables the switch
@@ -2184,6 +2188,7 @@ impl Default for GeneralRules {
             slave_miner_kick_frame_delay: 0x7FFF_FFFF,
             maximum_queued_objects: 5,
             building_production_queue: false,
+            per_factory_queues: false,
             #[cfg(feature = "phobos")]
             building_type_selectable: false,
             ai_fire_sale: true,
@@ -3201,6 +3206,7 @@ impl GeneralRules {
             slave_miner_kick_frame_delay: general.read_int("SlaveMinerKickFrameDelay", 0x7FFF_FFFF),
             maximum_queued_objects: general.read_int("MaximumQueuedObjects", 5),
             building_production_queue: general.read_bool("BuildingProductionQueue", false),
+            per_factory_queues: general.read_bool("PerFactoryQueues", false),
             #[cfg(feature = "phobos")]
             building_type_selectable: crate::rules::ares_switch::ares_way()
                 && general.read_bool("BuildingTypeSelectable", false),

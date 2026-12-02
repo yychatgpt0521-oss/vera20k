@@ -675,6 +675,96 @@ impl HdLook {
     }
 }
 
+/// `[VERA] LeftSupportPowerLayout=`: multi-column arrangement for the C&C 3-style
+/// left support powers & superweapons sidebar (pure UI presentation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum LeftSupportPowerLayout {
+    /// Split-column default (Layout 2): tactical support powers on the left
+    /// zone, large superweapons/nukes on the right zone; both overflow into
+    /// unlimited columns independently.
+    #[default]
+    Split,
+    /// Continuous grid (Layout 1): fills column 1 top-to-bottom before opening
+    /// column 2, 3, ... with no column limit.
+    Flow,
+}
+
+impl LeftSupportPowerLayout {
+    const ALL: [Self; 2] = [Self::Split, Self::Flow];
+
+    pub(crate) fn choices() -> Vec<Self> {
+        Self::ALL.to_vec()
+    }
+
+    pub(crate) fn label(self) -> String {
+        crate::i18n::tr(match self {
+            Self::Split => "VERA:LeftSupportPowerLayoutSplit",
+            Self::Flow => "VERA:LeftSupportPowerLayoutFlow",
+        })
+    }
+
+    pub(crate) const fn ini_value(self) -> &'static str {
+        match self {
+            Self::Split => "split",
+            Self::Flow => "flow",
+        }
+    }
+
+    pub(crate) fn from_ini_value(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "flow" => Self::Flow,
+            _ => Self::Split,
+        }
+    }
+}
+
+/// `[VERA] LeftSupportPowerScale=`: cameo scale on the left support powers
+/// sidebar relative to the right sidebar scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum LeftSupportPowerScale {
+    /// Compact 75% default (14 rows/col @ 1080p, 18 rows/col @ 4K).
+    #[default]
+    Compact75,
+    /// Full 100% matching the right sidebar cameo size.
+    Full100,
+}
+
+impl LeftSupportPowerScale {
+    const ALL: [Self; 2] = [Self::Compact75, Self::Full100];
+
+    pub(crate) fn choices() -> Vec<Self> {
+        Self::ALL.to_vec()
+    }
+
+    pub(crate) fn label(self) -> String {
+        crate::i18n::tr(match self {
+            Self::Compact75 => "VERA:LeftSupportPowerScale75",
+            Self::Full100 => "VERA:LeftSupportPowerScale100",
+        })
+    }
+
+    pub(crate) const fn factor(self) -> f32 {
+        match self {
+            Self::Compact75 => 0.75,
+            Self::Full100 => 1.0,
+        }
+    }
+
+    pub(crate) const fn ini_value(self) -> i32 {
+        match self {
+            Self::Compact75 => 75,
+            Self::Full100 => 100,
+        }
+    }
+
+    pub(crate) const fn from_ini_value(value: i32) -> Self {
+        match value {
+            100 => Self::Full100,
+            _ => Self::Compact75,
+        }
+    }
+}
+
 /// VERA's `[VERA] ColorVisionMode=` whole-viewport colour-vision filter.
 ///
 /// gamemd has no equivalent: this is a presentation-only final-frame pass
@@ -844,6 +934,10 @@ pub(crate) enum LauncherComboId {
     /// The `[VERA] AudioOutput=` list: the system default, or one playback
     /// device; applied at once ([`HAS_AUDIO_OUTPUT`]).
     AudioOutput,
+    /// `[VERA] LeftSupportPowerLayout=`: split vs continuous grid.
+    LeftSupportPowerLayout,
+    /// `[VERA] LeftSupportPowerScale=`: compact 75% vs full 100%.
+    LeftSupportPowerScale,
 }
 
 /// The retail captions of [`LAUNCHER_LABEL_SPECS`], read from the string table
@@ -1056,10 +1150,22 @@ pub(crate) enum LauncherCheckboxId {
     /// super weapon type instead of one per Super. Default off; the next
     /// timer draw reads it.
     GroupedSuperTimers,
+    /// Master switch for custom experimental features (`[VERA] ExperimentalMaster=`).
+    /// Off by default (100% stock behavior); toggling off disables all custom
+    /// experimental features while preserving saved sub-toggle choices.
+    ExperimentalMaster,
+    /// Single-row 6-tab sidebar (Option A with Anchor naval icon). Live UI toggle.
+    SidebarSixTabs,
+    /// C&C 3-style unlimited multi-column left support powers & superweapons bar
+    /// (1-building-1-slot, no merging). Live UI toggle.
+    LeftSupportPowerBar,
+    /// Independent per-building production queues across all 5 factory categories
+    /// (`PersonalRules`, next match).
+    PerFactoryQueues,
 }
 
 impl LauncherCheckboxId {
-    pub(crate) const COUNT: usize = Self::GroupedSuperTimers as usize + 1;
+    pub(crate) const COUNT: usize = Self::PerFactoryQueues as usize + 1;
 
     /// Whether a toggle publishes: retail's three apply with the accepted
     /// pack (`0x0055FAA0`); VERA's publish each change.
@@ -1273,6 +1379,28 @@ pub(crate) const ROWS: &[Row] = {
         row!(General, Checkbox(VeraIcon), "VeraIcon"),
         row!(General, Checkbox(SkipIntro), "SkipIntro"),
         row!(General, Checkbox(ShowStringKeys), "ShowStringKeys"),
+        row!(
+            Experimental,
+            Checkbox(ExperimentalMaster),
+            "ExperimentalMaster"
+        ),
+        row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
+        row!(
+            Experimental,
+            Checkbox(LeftSupportPowerBar),
+            "LeftSupportPowerBar"
+        ),
+        row!(
+            Experimental,
+            List(LeftSupportPowerLayout),
+            "LeftSupportPowerLayout"
+        ),
+        row!(
+            Experimental,
+            List(LeftSupportPowerScale),
+            "LeftSupportPowerScale"
+        ),
+        row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(
@@ -1331,6 +1459,18 @@ impl Category {
         Self::Audio,
         Self::Controls,
         Self::General,
+    ];
+
+    /// The in-game Esc Options pages, adding the dedicated Experimental page
+    /// so players can toggle experimental switches live or reset to stock.
+    pub(crate) const IN_GAME_ALL: [Self; 7] = [
+        Self::Display,
+        Self::Gameplay,
+        Self::Interface,
+        Self::Audio,
+        Self::Controls,
+        Self::General,
+        Self::Experimental,
     ];
 
     /// The page's controls, top to bottom: the build's own.
@@ -1404,6 +1544,10 @@ pub(crate) enum LauncherOptionsEvent {
     ColorVisionModeSelected(ColorVisionMode),
     /// The HD art list's pick, applied to the next frame.
     HdLookSelected(HdLook),
+    /// Left support powers sidebar layout (split vs flow), live UI toggle.
+    LeftSupportPowerLayoutSelected(LeftSupportPowerLayout),
+    /// Left support powers sidebar icon scale (75% vs 100%), live UI toggle.
+    LeftSupportPowerScaleSelected(LeftSupportPowerScale),
     DisplaySelected(DisplayTarget),
     /// The Output Device list's pick: a device id, empty for the system
     /// default. Both outputs move to it at once.
@@ -1476,6 +1620,8 @@ pub(crate) struct LauncherOptionsValues {
     /// Whether the running mod brings an HD art pack: without one the list
     /// offers only Off and its help names what it needs.
     pub(crate) hd_look_available: bool,
+    pub(crate) left_support_power_layout: LeftSupportPowerLayout,
+    pub(crate) left_support_power_scale: LeftSupportPowerScale,
 }
 
 impl Default for LauncherOptionsValues {
@@ -1507,6 +1653,8 @@ impl Default for LauncherOptionsValues {
             color_vision: ColorVisionMode::default(),
             hd_look: HdLook::default(),
             hd_look_available: false,
+            left_support_power_layout: LeftSupportPowerLayout::default(),
+            left_support_power_scale: LeftSupportPowerScale::default(),
         }
     }
 }
@@ -1910,7 +2058,35 @@ impl OptionsDialogState {
         self.values[id]
     }
 
+    /// Whether a checkbox is interactive: custom experimental child toggles
+    /// grey out while the master switch is off (preserving saved checkmarks).
+    pub(crate) fn checkbox_enabled(&self, id: LauncherCheckboxId) -> bool {
+        match id {
+            LauncherCheckboxId::SidebarSixTabs
+            | LauncherCheckboxId::LeftSupportPowerBar
+            | LauncherCheckboxId::PerFactoryQueues => {
+                self.values[LauncherCheckboxId::ExperimentalMaster]
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether a combo list is interactive: left support power sub-options
+    /// grey out when the master switch or left support power bar is off.
+    pub(crate) fn combo_enabled(&self, id: LauncherComboId) -> bool {
+        match id {
+            LauncherComboId::LeftSupportPowerLayout | LauncherComboId::LeftSupportPowerScale => {
+                self.values[LauncherCheckboxId::ExperimentalMaster]
+                    && self.values[LauncherCheckboxId::LeftSupportPowerBar]
+            }
+            _ => true,
+        }
+    }
+
     fn set_checkbox(&mut self, id: LauncherCheckboxId, checked: bool) {
+        if !self.checkbox_enabled(id) {
+            return;
+        }
         self.values[id] = checked;
         if id.publishes() {
             self.pending_events
@@ -1948,6 +2124,8 @@ impl OptionsDialogState {
             E::GraphicsApiSelected(api) => v.graphics_api = *api,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,
+            E::LeftSupportPowerLayoutSelected(layout) => v.left_support_power_layout = *layout,
+            E::LeftSupportPowerScaleSelected(scale) => v.left_support_power_scale = *scale,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
             E::AudioOutputSelected(id) if *id == self.audio_output => return,
@@ -2736,7 +2914,7 @@ mod tests {
     /// Game Speed aside.
     #[test]
     fn every_control_is_on_exactly_one_page() {
-        let placed: Vec<Setting> = Category::ALL
+        let placed: Vec<Setting> = Category::IN_GAME_ALL
             .iter()
             .flat_map(|page| page.settings())
             .collect();
@@ -2747,7 +2925,7 @@ mod tests {
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
-        // these pages keep its list. All eight lists, and Graphics API and
+        // these pages keep its list. All lists, and Graphics API and
         // Output Device where the build has them.
         assert_eq!(
             count(|s| matches!(s, Setting::Slider(_))),
@@ -2755,8 +2933,8 @@ mod tests {
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // HD art's list included.
-            10 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            // HD art + LeftSupportPowerLayout/Scale lists included.
+            12 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");
@@ -2768,6 +2946,35 @@ mod tests {
                 "{setting:?}"
             );
         }
+    }
+
+    #[test]
+    fn experimental_master_gates_children_while_preserving_checkmarks() {
+        use LauncherCheckboxId as C;
+        use LauncherComboId as L;
+        let mut dialog = OptionsDialogState::default();
+        assert!(!dialog.shell_checkbox_checked(C::ExperimentalMaster));
+        assert!(!dialog.checkbox_enabled(C::SidebarSixTabs));
+        assert!(!dialog.checkbox_enabled(C::LeftSupportPowerBar));
+        assert!(!dialog.checkbox_enabled(C::PerFactoryQueues));
+        assert!(!dialog.combo_enabled(L::LeftSupportPowerLayout));
+        assert!(!dialog.combo_enabled(L::LeftSupportPowerScale));
+
+        dialog.set_checkbox(C::ExperimentalMaster, true);
+        assert!(dialog.checkbox_enabled(C::SidebarSixTabs));
+        assert!(dialog.checkbox_enabled(C::LeftSupportPowerBar));
+        assert!(!dialog.combo_enabled(L::LeftSupportPowerLayout));
+
+        dialog.set_checkbox(C::SidebarSixTabs, true);
+        dialog.set_checkbox(C::LeftSupportPowerBar, true);
+        assert!(dialog.combo_enabled(L::LeftSupportPowerLayout));
+        assert!(dialog.combo_enabled(L::LeftSupportPowerScale));
+
+        dialog.set_checkbox(C::ExperimentalMaster, false);
+        assert!(!dialog.checkbox_enabled(C::SidebarSixTabs));
+        assert!(!dialog.combo_enabled(L::LeftSupportPowerLayout));
+        assert!(dialog.shell_checkbox_checked(C::SidebarSixTabs));
+        assert!(dialog.shell_checkbox_checked(C::LeftSupportPowerBar));
     }
 
     #[test]

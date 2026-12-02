@@ -331,9 +331,9 @@ pub struct InternetControlsLayout {
 }
 
 /// The main menu's Options column as the in-game menu's other pages show it:
-/// Keyboard, a button per category, then Back
-/// ([`PauseMenuLayout::show_options_column`]).
-pub const OPTIONS_COLUMN: usize = 8;
+/// Keyboard (when 8+ rows fit above Resume), a button per in-game category
+/// (including Experimental), then Back ([`PauseMenuLayout::show_options_column`]).
+pub const OPTIONS_COLUMN: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PauseMenuLayout {
@@ -441,12 +441,12 @@ impl PauseMenuLayout {
         }
     }
 
-    /// Hand the column to the main menu's Options column, for the in-game
-    /// menu's pages other than Game Controls: Keyboard in Game Controls' row,
-    /// a button per category in the rows under it, and Back in Resume's
-    /// place. The template's own buttons and the relay's are gone until Back.
-    /// B5's seven rows above Resume in a 640x480 frame, the shortest sidebar,
-    /// hold the seven.
+    /// Hand the column to the in-game Options column, for the in-game menu's
+    /// pages other than Game Controls: up to 8 rows above Resume (Keyboard +
+    /// 7 categories including Experimental at 800x600+), or 7 rows at 640x480
+    /// (the 7 categories, leaving Keyboard on Game Controls), plus Back in
+    /// Resume's place. The template's own buttons and the relay's are gone
+    /// until Back.
     pub fn show_options_column(&mut self) {
         if self.shown_rows.is_some() {
             return;
@@ -458,14 +458,20 @@ impl PauseMenuLayout {
             return;
         };
         // 60B000's rows are one button high.
+        let available_above_resume =
+            usize::try_from((resume.y - controls.y) / controls.h.max(1)).unwrap_or(0);
+        let top_rows = available_above_resume.min(OPTIONS_COLUMN - 1);
+        let shown = top_rows + 1;
         self.page_rows = std::array::from_fn(|row| {
-            if row + 1 < OPTIONS_COLUMN {
+            if row < top_rows {
                 controls.translate(0, row as i32 * controls.h)
-            } else {
+            } else if row == top_rows {
                 resume
+            } else {
+                RectPx::new(0, 0, 0, 0)
             }
         });
-        self.shown_rows = Some(OPTIONS_COLUMN);
+        self.shown_rows = Some(shown);
         self.buttons = [None; 8];
     }
 
@@ -768,8 +774,10 @@ mod tests {
                 menu.enable_shared_pause();
                 menu.show_options_column();
                 let (back, rows) = menu.page_column().split_last().unwrap();
-                assert_eq!(rows, (0..7).map(row).collect::<Vec<_>>());
-                assert!(row(6).y + row(6).h <= resume.y, "{width}x{height}");
+                let expected_top = if height <= 480 { 7 } else { 8 };
+                assert_eq!(rows, (0..expected_top).map(row).collect::<Vec<_>>());
+                let last_top = row(expected_top - 1);
+                assert!(last_top.y + last_top.h <= resume.y, "{width}x{height}");
                 assert_eq!(*back, resume);
                 assert_eq!(menu.buttons().count(), 0);
             }

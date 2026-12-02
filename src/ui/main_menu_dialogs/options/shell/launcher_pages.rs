@@ -170,6 +170,14 @@ pub(super) fn controls(
                     RectPx::new(right, top + 105, 140, 24),
                 );
             }
+            // Custom experimental gameplay & UI features section below upstream rows.
+            heading(&mut row, "VERA:ExperimentalCustomHeading", 224);
+            check_with_width(&mut row, Check::ExperimentalMaster, x, 250, 420);
+            check(&mut row, Check::SidebarSixTabs, x, 278);
+            check(&mut row, Check::PerFactoryQueues, right, 278);
+            check_with_width(&mut row, Check::LeftSupportPowerBar, x, 304, 420);
+            combo(&mut row, Combo::LeftSupportPowerLayout, x, 332);
+            combo(&mut row, Combo::LeftSupportPowerScale, right, 332);
         }
         Category::Extensions => {
             heading(&mut row, "VERA:ExtensionsAresHeading", 42);

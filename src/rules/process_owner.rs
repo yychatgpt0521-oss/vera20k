@@ -792,6 +792,11 @@ impl NativeRulesProcessOwner {
             .set_building_production_queue(on);
     }
 
+    /// Experimental per-factory independent queues, read by the next scenario.
+    pub fn set_per_factory_queues(&mut self, on: bool) {
+        self.sources.personal_rules.set_per_factory_queues(on);
+    }
+
     /// The root every scenario's Rules start from: the selected root with the
     /// Options switches applied.
     pub(crate) fn scenario_root(&self) -> Cow<'_, IniFile> {

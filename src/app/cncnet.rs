@@ -657,6 +657,7 @@ impl App {
             let mut rules =
                 crate::skirmish_launch::HostRules::from_own(state.process_assets.personal_rules());
             rules.building_production_queue = false;
+            rules.per_factory_queues = false;
             // The expectations below hash the rules this match plays.
             state.process_assets.use_personal_rules(
                 rules

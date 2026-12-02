@@ -571,8 +571,15 @@ impl LauncherOptionsLayout {
                     .map(|&rect| (Control::Button(LauncherButton::InGameOptions), rect)),
             );
         } else if let Some((&back, rows)) = column.split_last() {
-            let ids = std::iter::once(LauncherButton::Exit(LauncherParentResult::Keyboard))
-                .chain(Category::ALL.map(LauncherButton::Category));
+            // At 800x600+ the column holds Keyboard plus all 7 in-game pages
+            // (including Experimental); at narrow 640x480 (7 rows above Back)
+            // the duplicate Keyboard row yields so Experimental stays visible
+            // (Game Controls already has its own Keyboard button).
+            let include_keyboard = rows.len() > Category::IN_GAME_ALL.len();
+            let ids = include_keyboard
+                .then_some(LauncherButton::Exit(LauncherParentResult::Keyboard))
+                .into_iter()
+                .chain(Category::IN_GAME_ALL.map(LauncherButton::Category));
             controls.extend(ids.map(Control::Button).zip(rows.iter().copied()));
             controls.push((Control::Button(LauncherButton::InGameBack), back));
         }
@@ -1049,6 +1056,18 @@ impl OptionsDialogState {
                 |look| look.label(),
                 E::HdLookSelected,
             ),
+            LauncherComboId::LeftSupportPowerLayout => LauncherList::new(
+                super::LeftSupportPowerLayout::choices(),
+                &v.left_support_power_layout,
+                |layout| layout.label(),
+                E::LeftSupportPowerLayoutSelected,
+            ),
+            LauncherComboId::LeftSupportPowerScale => LauncherList::new(
+                super::LeftSupportPowerScale::choices(),
+                &v.left_support_power_scale,
+                |scale| scale.label(),
+                E::LeftSupportPowerScaleSelected,
+            ),
             LauncherComboId::Ares => LauncherList::new(
                 super::ares_choices(),
                 &v.ares,
@@ -1228,6 +1247,7 @@ impl OptionsDialogState {
                 // The boxes toggle on the press (`0x006163A0`).
                 Control::Setting(Setting::Checkbox(id)) => {
                     node = node
+                        .with(Prop::Enabled, Value::Bool(self.checkbox_enabled(id)))
                         .with(Prop::Checked, Value::Bool(self.shell_checkbox_checked(id)))
                         .with(
                             Prop::Text,
@@ -1252,6 +1272,7 @@ impl OptionsDialogState {
                     let list = self.shell_list(combo, layout);
                     let rows = list.rows.len();
                     node = node
+                        .with(Prop::Enabled, Value::Bool(self.combo_enabled(combo)))
                         .with(Prop::Selected, Value::Int(list.shown.unwrap_or(0) as i32))
                         .with(Prop::Text, Value::Text(list.face))
                         .with(Prop::Items, Value::Items(list.rows))
@@ -2222,13 +2243,27 @@ mod tests {
             controls,
         )];
         expected.extend(
-            Category::ALL
+            Category::IN_GAME_ALL
                 .into_iter()
                 .enumerate()
                 .map(|(row, category)| (LauncherButton::Category(category), below(row as i32 + 1))),
         );
         expected.push((LauncherButton::InGameBack, resume));
         assert_eq!(buttons(&page), expected);
+
+        // At 640x480 only 7 rows sit above Back, so duplicate Keyboard yields
+        // and Experimental still appears in the in-game Options column.
+        let narrow = in_game((640, 480), Category::Experimental, false);
+        assert!(
+            buttons(&narrow)
+                .iter()
+                .any(|(b, _)| *b == LauncherButton::Category(Category::Experimental))
+        );
+        assert!(
+            !buttons(&narrow)
+                .iter()
+                .any(|(b, _)| *b == LauncherButton::Exit(LauncherParentResult::Keyboard))
+        );
 
         let general = LauncherButton::Category(Category::General);
         let rect = button(&page, general);

@@ -406,6 +406,15 @@ impl ProcessAssets {
         }
     }
 
+    /// Experimental per-factory independent production queues: the next
+    /// offline scenario's rules read it.
+    pub(crate) fn set_per_factory_queues(&mut self, on: bool) {
+        self.personal_rules.set_per_factory_queues(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_per_factory_queues(on);
+        }
+    }
+
     /// The player's own rule switches, which offline games play and a
     /// network room's host shares.
     pub(crate) fn personal_rules(&self) -> &crate::rules::personal_rules::PersonalRules {
@@ -1011,6 +1020,7 @@ impl ProcessAssets {
             terrain_deformation: rules.personal_rules().terrain_deformation(),
             superweapon_limit: rules.personal_rules().superweapon_limit(),
             building_production_queue: rules.personal_rules().building_production_queue(),
+            per_factory_queues: rules.personal_rules().per_factory_queues(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),
             // As the digest counts it.

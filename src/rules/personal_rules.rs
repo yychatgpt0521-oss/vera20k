@@ -29,6 +29,12 @@ pub struct PersonalRules {
     /// reads it from the rules every peer, save and replay reads. A network
     /// room shares its host's ([`HostRules`](crate::skirmish_launch::HostRules)).
     building_production_queue: bool,
+    /// Experimental per-factory independent production queues (`[VERA]
+    /// PerFactoryQueues=` in VERA.INI, gated by `[VERA] ExperimentalMaster=`).
+    /// Sets `[General] PerFactoryQueues=yes` in the scenario root so every
+    /// peer, save and replay reads the same rule.
+    #[serde(default)]
+    per_factory_queues: bool,
     /// `[VERA] WasmBudget=` in VERA.INI: the Wasm mod module's operations
     /// per frame in place of the mod's `[VeraWasm] Budget=` (RFC 0001
     /// 15.4); 0 for none. A network room plays its host's.
@@ -85,6 +91,14 @@ impl PersonalRules {
         self.building_production_queue
     }
 
+    pub fn set_per_factory_queues(&mut self, on: bool) {
+        self.per_factory_queues = on;
+    }
+
+    pub fn per_factory_queues(&self) -> bool {
+        self.per_factory_queues
+    }
+
     /// A switch changes the game: [`Self::scenario_root`] composes it and
     /// [`Self::compatibility_crc`] adds it to the network rules digest.
     pub fn in_effect(&self) -> bool {
@@ -93,7 +107,10 @@ impl PersonalRules {
 
     /// A switch that composes rules into the scenario root.
     fn changes_rules(&self) -> bool {
-        self.terrain_deformation || self.superweapon_limit != 0 || self.building_production_queue
+        self.terrain_deformation
+            || self.superweapon_limit != 0
+            || self.building_production_queue
+            || self.per_factory_queues
     }
 
     /// The selected root as each scenario reads it: the switches' rules
@@ -125,6 +142,9 @@ impl PersonalRules {
         if self.building_production_queue {
             options.push_str("[General]\nBuildingProductionQueue=yes\n");
         }
+        if self.per_factory_queues {
+            options.push_str("[General]\nPerFactoryQueues=yes\n");
+        }
         let mut root = root.clone();
         root.merge_source_sections(&IniFile::from_str(&options), true);
         Cow::Owned(root)
@@ -146,6 +166,9 @@ impl PersonalRules {
         }
         if self.building_production_queue {
             header.push_str("BuildingProductionQueue=yes\n");
+        }
+        if self.per_factory_queues {
+            header.push_str("PerFactoryQueues=yes\n");
         }
         if self.wasm_budget != 0 {
             header.push_str(&format!("WasmBudget={}\n", self.wasm_budget));
@@ -325,6 +348,32 @@ mod tests {
         };
         assert_eq!(scenario(false), (false, 5, false));
         // A room shares it, so peers compare it.
+        assert_eq!(scenario(true), (true, 5, true));
+    }
+
+    #[test]
+    fn per_factory_queues_box_sets_the_scenarios_general_key() {
+        let scenario = |on: bool| {
+            let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
+                .into_owner(Default::default(), Default::default())
+                .unwrap();
+            let mut rules = PersonalRules::default();
+            rules.set_per_factory_queues(on);
+            owner.use_personal_rules(rules);
+            let (rules, _, _, _) = owner
+                .load_scenario(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                )
+                .unwrap()
+                .into_parts();
+            (
+                rules.general.per_factory_queues,
+                rules.general.maximum_queued_objects,
+                owner.personal_rules_compatibility_crc().is_some(),
+            )
+        };
+        assert_eq!(scenario(false), (false, 5, false));
         assert_eq!(scenario(true), (true, 5, true));
     }
 

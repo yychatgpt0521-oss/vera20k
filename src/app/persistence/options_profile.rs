@@ -419,6 +419,22 @@ pub(crate) struct RetailOptionsProfile {
     /// the Options page keeps no box for it. Off by default, so the
     /// battlefield shows only gamemd's labels. Client presentation only.
     pub(crate) superweapon_building_timers: bool,
+    /// `[VERA] ExperimentalMaster=`: master switch for custom experimental UI
+    /// and gameplay features. Off by default (100% stock experience).
+    pub(crate) experimental_master: bool,
+    /// `[VERA] SidebarSixTabs=`: single-row 6-tab sidebar (Option A + Anchor).
+    pub(crate) sidebar_six_tabs: bool,
+    /// `[VERA] LeftSupportPowerBar=`: C&C 3-style left support powers sidebar.
+    pub(crate) left_support_power_bar: bool,
+    /// `[VERA] LeftSupportPowerLayout=`: split (Layout 2) or flow (Layout 1).
+    pub(crate) left_support_power_layout:
+        crate::ui::main_menu_dialogs::options::LeftSupportPowerLayout,
+    /// `[VERA] LeftSupportPowerScale=`: 75 (compact) or 100 (full).
+    pub(crate) left_support_power_scale:
+        crate::ui::main_menu_dialogs::options::LeftSupportPowerScale,
+    /// `[VERA] PerFactoryQueues=`: per-building independent production queues
+    /// across all 5 factory categories (`PersonalRules`, next match).
+    pub(crate) per_factory_queues: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -527,6 +543,14 @@ impl Default for RetailOptionsProfile {
             compact_super_timers: false,
             grouped_super_timers: false,
             superweapon_building_timers: false,
+            experimental_master: false,
+            sidebar_six_tabs: false,
+            left_support_power_bar: false,
+            left_support_power_layout:
+                crate::ui::main_menu_dialogs::options::LeftSupportPowerLayout::Split,
+            left_support_power_scale:
+                crate::ui::main_menu_dialogs::options::LeftSupportPowerScale::Compact75,
+            per_factory_queues: false,
         }
     }
 }
@@ -543,7 +567,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 55],
+    pub(crate) vera: [(&'static str, String); 61],
 }
 
 impl RetailOptionsLoad {
@@ -658,6 +682,21 @@ impl RetailOptionsProfile {
     /// a start without RA2 Mode.
     pub(crate) fn plays_yr_original_style(&self) -> bool {
         self.yr_original_style && !crate::util::ra2_launch::enabled()
+    }
+
+    /// Effective live state of the 6-tab sidebar (gated by the master switch).
+    pub(crate) fn effective_six_tabs(&self) -> bool {
+        self.experimental_master && self.sidebar_six_tabs
+    }
+
+    /// Effective live state of the C&C 3 left support powers sidebar.
+    pub(crate) fn effective_left_sw_bar(&self) -> bool {
+        self.experimental_master && self.left_support_power_bar
+    }
+
+    /// Effective next-match state of per-factory independent production queues.
+    pub(crate) fn effective_per_factory_queues(&self) -> bool {
+        self.experimental_master && self.per_factory_queues
     }
 
     /// `OptionsClass::Set_Score_Volume` at `0x005FA4A0` stores an upper-only
@@ -841,6 +880,25 @@ impl RetailOptionsProfile {
                 "SuperweaponBuildingTimers",
                 self.superweapon_building_timers,
             );
+            self.experimental_master =
+                vera.read_bool("ExperimentalMaster", self.experimental_master);
+            self.sidebar_six_tabs = vera.read_bool("SidebarSixTabs", self.sidebar_six_tabs);
+            self.left_support_power_bar =
+                vera.read_bool("LeftSupportPowerBar", self.left_support_power_bar);
+            if let Some(value) = vera.read_name("LeftSupportPowerLayout", 16) {
+                self.left_support_power_layout =
+                    crate::ui::main_menu_dialogs::options::LeftSupportPowerLayout::from_ini_value(
+                        value,
+                    );
+            }
+            self.left_support_power_scale =
+                crate::ui::main_menu_dialogs::options::LeftSupportPowerScale::from_ini_value(
+                    vera.read_int(
+                        "LeftSupportPowerScale",
+                        self.left_support_power_scale.ini_value(),
+                    ),
+                );
+            self.per_factory_queues = vera.read_bool("PerFactoryQueues", self.per_factory_queues);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1112,6 +1170,30 @@ impl RetailOptionsProfile {
                 ),
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
                 ("HdArt", format_bool(self.hd_art_on).to_string()),
+                (
+                    "ExperimentalMaster",
+                    format_bool(self.experimental_master).to_string(),
+                ),
+                (
+                    "SidebarSixTabs",
+                    format_bool(self.sidebar_six_tabs).to_string(),
+                ),
+                (
+                    "LeftSupportPowerBar",
+                    format_bool(self.left_support_power_bar).to_string(),
+                ),
+                (
+                    "LeftSupportPowerLayout",
+                    self.left_support_power_layout.ini_value().to_owned(),
+                ),
+                (
+                    "LeftSupportPowerScale",
+                    self.left_support_power_scale.ini_value().to_string(),
+                ),
+                (
+                    "PerFactoryQueues",
+                    format_bool(self.per_factory_queues).to_string(),
+                ),
             ],
         }
     }
@@ -3087,5 +3169,76 @@ IsScoreRepeat=no\r\nIsScoreShuffle=no\r\nSoundLatency=9\r\nInGameMusic=yes\r\n\
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
+    }
+
+    #[test]
+    fn experimental_options_default_off_gate_by_master_and_round_trip() {
+        use crate::ui::main_menu_dialogs::options::{
+            LeftSupportPowerLayout, LeftSupportPowerScale,
+        };
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+
+        // Defaults: master and all experimental flags off, layout=Split, scale=Compact75.
+        let defaults = read(b"");
+        assert!(!defaults.experimental_master);
+        assert!(!defaults.sidebar_six_tabs);
+        assert!(!defaults.left_support_power_bar);
+        assert_eq!(
+            defaults.left_support_power_layout,
+            LeftSupportPowerLayout::Split
+        );
+        assert_eq!(
+            defaults.left_support_power_scale,
+            LeftSupportPowerScale::Compact75
+        );
+        assert!(!defaults.per_factory_queues);
+        assert!(!defaults.effective_six_tabs());
+        assert!(!defaults.effective_left_sw_bar());
+        assert!(!defaults.effective_per_factory_queues());
+
+        // Saved child flags stay preserved while master is off, and effective_* stays false.
+        let mut profile = read(
+            b"[VERA]\nExperimentalMaster=no\nSidebarSixTabs=yes\nLeftSupportPowerBar=yes\n\
+              LeftSupportPowerLayout=flow\nLeftSupportPowerScale=100\nPerFactoryQueues=yes\n\
+              Unowned=keep\n",
+        );
+        assert!(!profile.experimental_master);
+        assert!(profile.sidebar_six_tabs);
+        assert!(profile.left_support_power_bar);
+        assert_eq!(
+            profile.left_support_power_layout,
+            LeftSupportPowerLayout::Flow
+        );
+        assert_eq!(
+            profile.left_support_power_scale,
+            LeftSupportPowerScale::Full100
+        );
+        assert!(profile.per_factory_queues);
+        assert!(!profile.effective_six_tabs());
+        assert!(!profile.effective_left_sw_bar());
+        assert!(!profile.effective_per_factory_queues());
+
+        // Enabling master immediately activates saved child preferences and round-trips cleanly.
+        profile.experimental_master = true;
+        assert!(profile.effective_six_tabs());
+        assert!(profile.effective_left_sw_bar());
+        assert!(profile.effective_per_factory_queues());
+
+        let written = profile.transform_settings(b"[VERA]\nUnowned=keep\n");
+        let reloaded = read(&written);
+        assert!(reloaded.experimental_master);
+        assert!(reloaded.effective_six_tabs());
+        assert!(reloaded.effective_left_sw_bar());
+        assert!(reloaded.effective_per_factory_queues());
+        assert_eq!(
+            reloaded.left_support_power_layout,
+            LeftSupportPowerLayout::Flow
+        );
+        assert_eq!(
+            reloaded.left_support_power_scale,
+            LeftSupportPowerScale::Full100
+        );
+        assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
     }
 }

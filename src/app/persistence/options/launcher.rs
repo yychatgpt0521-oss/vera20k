@@ -61,6 +61,10 @@ fn stored_box(profile: &mut RetailOptionsProfile, id: C) -> Option<&mut bool> {
         C::BuildingProductionQueue => &mut profile.building_production_queue,
         C::CompactSuperTimers => &mut profile.compact_super_timers,
         C::GroupedSuperTimers => &mut profile.grouped_super_timers,
+        C::ExperimentalMaster => &mut profile.experimental_master,
+        C::SidebarSixTabs => &mut profile.sidebar_six_tabs,
+        C::LeftSupportPowerBar => &mut profile.left_support_power_bar,
+        C::PerFactoryQueues => &mut profile.per_factory_queues,
     })
 }
 
@@ -88,6 +92,8 @@ pub(crate) fn launcher_values_from_profile(
             profile.hd_art_on && crate::render::hd_art::pack_available(),
         ),
         hd_look_available: crate::render::hd_art::pack_available(),
+        left_support_power_layout: profile.left_support_power_layout,
+        left_support_power_scale: profile.left_support_power_scale,
         ..Default::default()
     };
     let mut stored = profile.clone();
@@ -178,6 +184,8 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::ColorVisionModeSelected(mode) => profile.color_vision = mode,
         // The frame reads the switch every frame.
         E::HdLookSelected(look) => profile.hd_art_on = look.is_on(),
+        E::LeftSupportPowerLayoutSelected(layout) => profile.left_support_power_layout = layout,
+        E::LeftSupportPowerScaleSelected(scale) => profile.left_support_power_scale = scale,
         // Applied at once, like Full Screen: the window moves to the picked
         // screen (or back to the system's choice) before the page is accepted.
         E::DisplaySelected(display) => {
@@ -321,6 +329,11 @@ fn apply_box(
         // scenario's rules read it, so a running match keeps what it started
         // with and every peer, save and replay plays the same rules.
         C::BuildingProductionQueue => process_assets.set_building_production_queue(on),
+        C::ExperimentalMaster | C::PerFactoryQueues => {
+            process_assets.set_per_factory_queues(
+                persistence.options_profile.effective_per_factory_queues(),
+            );
+        }
         _ => {}
     }
 }

@@ -69,6 +69,7 @@ pub(crate) fn paint_page(
             ColumnArt::Side(side) => Some(side),
             _ => None,
         },
+        dim_disabled_checkboxes: true,
         ..Default::default()
     };
     if frontend.skirmish_shell_chrome.is_some() {
